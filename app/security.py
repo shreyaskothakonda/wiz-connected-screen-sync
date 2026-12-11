@@ -22,8 +22,7 @@ COOKIE = "wizsync_auth"
 LOOPBACK = {"localhost", "127.0.0.1", "[::1]", "::1"}
 MAX_FAILS, LOCK_SECONDS = 5, 60  # per client address; each further lockout doubles, up to a day
 GLOBAL_FAILS, GLOBAL_WINDOW = 30, 600  # across all clients: past this, logins are slowed, never refused
-GLOBAL_DELAY = 2.0
-MAX_WAIT = 30.0  # seconds per login attempt, one at a time, while the box is under a spread-out guessing attack
+GLOBAL_DELAY = 2.0  # seconds per login attempt, one at a time, while the box is under a spread-out guessing attack
 OPEN_PATHS = {"/api/login", "/manifest.webmanifest", "/sw.js"}  # needed before the PIN is known
 
 
@@ -86,18 +85,15 @@ class Guard:
         if len(self._all_fails) >= GLOBAL_FAILS:
             # many addresses guessing at once: serialise and slow every attempt instead of refusing, so the right
             # PIN still gets in, while guessing drops to about 1,800 tries an hour however many addresses are used
+            # Deliberate trade-off: the queue is FIFO and unbounded in time, so a correct PIN is slowed but never
+            # refused. Its length is bounded by one waiter per address (a /64 for IPv6), i.e. by the addresses an
+            # attacker on the LAN can hold, each costing an open connection.
             if who in self._waiting:  # one queued attempt per address, so no one address can crowd others out
                 return await self._json(send, 429, {"detail": "One login at a time, please"})
             self._waiting.add(who)
             try:
-                try:  # bounded wait: a request never sits in the queue for more than MAX_WAIT seconds
-                    await asyncio.wait_for(self._slow.acquire(), MAX_WAIT)
-                except asyncio.TimeoutError:
-                    return await self._json(send, 429, {"detail": "Busy, try again in a moment"})
-                try:
+                async with self._slow:
                     await asyncio.sleep(GLOBAL_DELAY)
-                finally:
-                    self._slow.release()
             finally:
                 self._waiting.discard(who)
             now = time.monotonic()
