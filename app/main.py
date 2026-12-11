@@ -9,11 +9,12 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import bulb
-from .capture import Capturer, DemoCapturer
+from .capture import CameraCapturer, Capturer, DemoCapturer
 from .engine import PRESETS, Engine, Settings
 
 STATIC = Path(__file__).parent / "static"
 DEMO = os.environ.get("WIZSYNC_DEMO") == "1"  # fake screen + fake bulbs, nothing is saved or sent
+SOURCE = os.environ.get("WIZSYNC_SOURCE", "screen")  # "screen" grabs this machine's displays; "camera" reads a V4L2 device
 if DEMO:
     Settings.persist = False
     settings = Settings(mode="average", smoothing=0.3, min_brightness=45, saturation=1.5, stop_action="warm")
@@ -25,7 +26,9 @@ if DEMO:
     make_bulb, capturer_factory = bulb.DemoBulb, DemoCapturer
 else:
     settings = Settings.load()
-    make_bulb, capturer_factory = bulb.make_bulb, Capturer
+    # WIZSYNC_SOURCE=camera reads a webcam pointed at the TV instead of grabbing the screen
+    make_bulb = bulb.make_bulb
+    capturer_factory = CameraCapturer if SOURCE == "camera" else Capturer
 engine = Engine(settings, make_bulb, capturer_factory)
 
 
@@ -45,7 +48,7 @@ def index():
 
 
 def public_config():
-    return {**{k: v for k, v in asdict(settings).items() if k != "bulbs"}, "bulbs": settings.public_bulbs(), "demo": DEMO}
+    return {**{k: v for k, v in asdict(settings).items() if k != "bulbs"}, "bulbs": settings.public_bulbs(), "demo": DEMO, "source": SOURCE}
 
 
 @app.get("/api/config")

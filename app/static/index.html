@@ -275,7 +275,10 @@ let previewTimer;
 async function loadMonitors() {
   const mons = await api('/api/monitors');
   const sel = $('#monitor');
-  sel.innerHTML = mons.map(m => `<option value="${m.index}">Monitor ${m.index} — ${m.width}×${m.height}</option>`).join('');
+  const label = cfg.source === 'camera' ? 'Input' : 'Monitor';  // camera mode: HDMI capture dongle / webcam
+  $('#monitor').closest('section, div').querySelector('h2').textContent = label;
+  sel.innerHTML = mons.map(m => `<option value="${m.index}">${label} ${m.index} — ${m.width}×${m.height}</option>`).join('');
+  if (!mons.length) setStatus(cfg.source === 'camera' ? 'No capture device found. Is the HDMI-to-USB dongle plugged in?' : 'No monitors found', 'err');
   if (!mons.some(m => m.index === cfg.monitor)) cfg.monitor = mons[0]?.index ?? 1;
   sel.value = cfg.monitor;
   refreshPreview();
@@ -287,7 +290,9 @@ function refreshPreview(force = false) {
   if (document.hidden && !force && $('#preview').getAttribute('src')) return;
   $('#preview').src = `/api/monitors/${cfg.monitor}/preview?t=${Date.now()}`;
 }
-$('#preview').onerror = () => setStatus('Preview failed. Grant Screen Recording permission to your terminal.', 'err');
+$('#preview').onerror = () => setStatus(cfg.source === 'camera'
+  ? 'Preview failed. Check the capture device and that the HDMI source is on.'
+  : 'Preview failed. Grant Screen Recording permission to your terminal.', 'err');
 $('#monitor').onchange = e => { save({monitor: +e.target.value}); refreshPreview(); };
 
 // ---- controls

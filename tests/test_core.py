@@ -254,3 +254,60 @@ def test_stop_action_sends_warm_white_or_off():
     assert asyncio.run(run("leave")) == []
     assert asyncio.run(run("off")) == [("off",)]
     assert asyncio.run(run("warm")) == [("rgb", 255, 214, 170, 80)]
+
+
+def test_camera_capturer_skips_metadata_nodes_and_recovers(monkeypatch):
+    """Capture dongles expose a node that opens but never yields a frame; a stalled device must reopen on the next grab."""
+    import sys
+    import types
+
+    frames = {0: 3, 1: 0}  # device 0 is a real capture node, device 1 is the metadata node
+    opened = []
+
+    class FakeCap:
+        def __init__(self, dev):
+            self.dev, self.open = dev, dev in frames
+            self.props = {}
+            opened.append(dev)
+
+        def isOpened(self):
+            return self.open
+
+        def set(self, k, v):
+            self.props[k] = v
+
+        def get(self, k):
+            return {"W": 640, "H": 480}[k]
+
+        def read(self):
+            if frames.get(self.dev, 0) > 0:
+                frames[self.dev] -= 1
+                return True, np.full((480, 640, 3), (0, 0, 255), np.uint8)  # BGR red
+            return False, None
+
+        def release(self):
+            self.open = False
+
+    cv2 = types.SimpleNamespace(
+        VideoCapture=FakeCap, CAP_PROP_FOURCC="F", CAP_PROP_FRAME_WIDTH="W", CAP_PROP_FRAME_HEIGHT="H",
+        CAP_PROP_BUFFERSIZE="B", COLOR_BGR2RGB=0, VideoWriter_fourcc=lambda *c: "".join(c),
+        cvtColor=lambda img, _: img[..., ::-1],
+    )
+    monkeypatch.setitem(sys.modules, "cv2", cv2)
+    monkeypatch.setenv("WIZSYNC_CAMERA_PROBE", "3")
+    monkeypatch.setenv("WIZSYNC_CAMERA_SIZE", "320x240")
+    from app.capture import CameraCapturer
+
+    cam = CameraCapturer()
+    assert [m["index"] for m in cam.monitors()] == [1]            # only the node that delivered a frame
+    assert cam._caps[0].props["W"] == 320 and cam._caps[0].props["F"] == "MJPG"
+    assert tuple(cam.grab(1)[0, 0]) == (255, 0, 0)                 # BGR -> RGB
+    cam.grab(1)                                                    # last buffered frame
+    import pytest
+    with pytest.raises(ValueError):                                # device stalls
+        cam.grab(1)
+    frames[0] = 1                                                  # it comes back
+    n = len(opened)
+    assert tuple(cam.grab(1)[0, 0]) == (255, 0, 0) and len(opened) == n + 1   # reopened, not wedged
+    cam.close()
+    assert cam._caps == {}

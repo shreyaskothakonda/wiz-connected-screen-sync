@@ -29,8 +29,11 @@ Works with **Philips WiZ** bulbs (local UDP) and **Wipro / Tuya** colour bulbs (
 ```bash
 git clone https://github.com/shreyaskothakonda/wiz-connected-screen-sync.git
 cd wiz-connected-screen-sync
-./run.sh          # creates a virtualenv on first run, then serves http://127.0.0.1:8000
+./start.command   # sets itself up on first run, starts the server and opens it in your browser
 ```
+
+On macOS you can also just **double-click `start.command`** in Finder. Close its window or press Ctrl-C to stop.
+`./run.sh` starts the server without opening a browser. `PORT=8001 ./start.command` uses another port.
 
 1. Open <http://127.0.0.1:8000> and press **Discover**, then add your bulbs.
 2. Tick the bulbs to include, choose a monitor, press **Start**.
@@ -75,17 +78,71 @@ The bulb itself takes roughly 100-150 ms to apply a command, which no software c
 ## How it works
 
 ```
-mss capture ─▶ crop black bars ─▶ per-zone colour extraction ─▶ saturation ─▶ smoothing
+screen (mss) or HDMI capture (OpenCV) ─▶ crop black bars ─▶ per-zone colour extraction ─▶ saturation ─▶ smoothing
                                                                          │
                        WiZ: UDP setPilot ◀──────── bulbs ◀──── lead prediction
                        Tuya: tinytuya (worker thread, latest frame wins)
 ```
 
-- `app/capture.py` multi-monitor capture (`mss`) and the demo capturer
+- `app/capture.py` multi-monitor capture (`mss`), the camera / HDMI-capture source (`WIZSYNC_SOURCE=camera`) and the demo capturer
 - `app/color.py` extraction modes, black-bar and zone crops, smoothing
 - `app/engine.py` settings, presets and the sync loop (one pipeline per zone)
 - `app/bulb.py` WiZ UDP client, Tuya client, discovery
 - `app/main.py` FastAPI app and API; `app/static/index.html` is the whole UI (no build step)
+
+## Raspberry Pi HDMI sync box
+
+The same app runs headless on a Raspberry Pi 4 as a sync box for anything plugged into the TV (consoles, Apple TV, Fire Stick).
+The Pi has no HDMI *input*, so an HDMI splitter feeds a copy of the picture to a cheap HDMI-to-USB capture dongle, which the app reads like a webcam.
+
+```
+HDMI source ─▶ 1×2 HDMI splitter ─┬─▶ TV (4K / HDR untouched)
+                                  └─▶ HDMI-to-USB dongle ─▶ Pi 4 (this app) ─▶ WiZ / Tuya bulbs over Wi-Fi
+```
+
+**Parts**
+
+| Part | Notes |
+| --- | --- |
+| Raspberry Pi 4 (2 GB is fine) | Raspberry Pi OS Lite 64-bit, on your Wi-Fi/LAN with the bulbs |
+| HDMI splitter **with downscaling** | Must pass 4K60 HDR to the TV while putting out 1080p on the second port (EZCoo / OREI "4K to 1080p scaler" splitters). A plain mirror splitter forces the TV down to 1080p or fails HDCP. |
+| HDMI-to-USB capture dongle | Any MacroSilicon MS2109 stick (~$10). Shows up as `/dev/video0`; 640×480 MJPEG is all the app needs. Plug it into a blue USB 3 port. |
+| Two short HDMI cables | Source → splitter, splitter → dongle |
+
+**Install** (on the Pi, once)
+
+```bash
+git clone https://github.com/shreyaskothakonda/wiz-connected-screen-sync.git
+cd wiz-connected-screen-sync
+bash pi/install.sh
+```
+
+The script installs the system packages, creates the virtualenv, adds you to the `video` group and installs a
+`wiz-screen-sync` systemd service that starts on boot with `WIZSYNC_SOURCE=camera` and listens on the LAN.
+Then open `http://<pi-hostname>.local:8000` from your phone or laptop, press **Discover**, tick the bulb, pick **Input 1** and press **Start**.
+Settings persist in `config.json` on the Pi, so it keeps syncing after a reboot with no browser open.
+
+```bash
+journalctl -u wiz-screen-sync -f          # logs
+sudo systemctl restart wiz-screen-sync    # after git pull
+v4l2-ctl --list-devices                   # is the dongle seen?
+```
+
+**Camera-mode knobs** (environment, set in the service file)
+
+| Variable | Default | Use |
+| --- | --- | --- |
+| `WIZSYNC_SOURCE=camera` | screen | Read a V4L2/USB device instead of this machine's displays. Also works on a laptop with a webcam pointed at the TV. |
+| `WIZSYNC_CAMERA_SIZE` | `640x480` | Frame size requested from the dongle. Higher buys nothing for colour and costs CPU. |
+| `WIZSYNC_CAMERA_FOURCC` | `MJPG` | Pixel format. Dongles only do 30 fps over USB 2 in MJPEG; use `YUYV` to skip JPEG decoding on a real webcam. |
+| `WIZSYNC_CAMERA_PROBE` | `8` | How many `/dev/videoN` nodes to try. Dongles expose a second metadata-only node, which is skipped automatically. |
+
+**Expectations**
+
+- Latency is the bulb's own 100-150 ms plus about 50 ms for splitter + capture; the *Latency compensation* slider hides most of it.
+- HDR sources come out of the splitter slightly washed out; nudge *Saturation* up (1.5-1.8) to compensate.
+- Dolby Vision often fails through cheap splitters; HDR10 is the safe target.
+- A dongle with no signal shows a blue "No Signal" frame, so the bulb goes blue when the source sleeps. Set *When I press Stop* and stop the sync, or turn the source off last.
 
 ## Configuration & tests
 
@@ -97,4 +154,4 @@ Settings persist in `config.json` (git-ignored, because it holds Tuya keys). See
 
 ## Security
 
-The server binds to `127.0.0.1` only and has no authentication, so don't expose it to your network. Keep `config.json`, `tinytuya.json`, `devices.json` and `snapshot.json` private; they're in `.gitignore`.
+The server binds to `127.0.0.1` by default and has no authentication. `HOST=0.0.0.0 ./run.sh` (what the Pi service does) opens it to your LAN; anyone on the network can then start/stop the sync and read bulb IPs, so keep it off guest or public networks. Keep `config.json`, `tinytuya.json`, `devices.json` and `snapshot.json` private; they're in `.gitignore`.
