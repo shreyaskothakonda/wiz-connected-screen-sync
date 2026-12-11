@@ -19,6 +19,10 @@ import android.os.Looper
 import android.util.Log
 import com.shreyas.wizsync.tv.App
 import com.shreyas.wizsync.tv.R
+import com.shreyas.wizsync.tv.store.BulbType
+import com.shreyas.wizsync.tv.tuya.TuyaDiscovery
+import com.shreyas.wizsync.tv.tuya.TuyaSink
+import com.shreyas.wizsync.tv.ui.MainActivity
 import com.shreyas.wizsync.tv.wiz.BulbRefinder
 import com.shreyas.wizsync.tv.wiz.Discovered
 import com.shreyas.wizsync.tv.wiz.WizSink
@@ -31,7 +35,7 @@ class SyncService : Service() {
     /** Everything that lives for one Start..Stop; the service may run several in a row. */
     private class Session(val projection: MediaProjection) {
         @Volatile var source: ProjectionFrameSource? = null
-        @Volatile var sink: WizSink? = null
+        @Volatile var sink: BulbRouter? = null
         @Volatile var engine: SyncEngine? = null
         @Volatile var loopThread: Thread? = null
         @Volatile var stopping = false
@@ -45,6 +49,9 @@ class SyncService : Service() {
 
     @Volatile private var session: Session? = null
 
+    /** True between the screen going off and coming back on when "Start on wake" is set. */
+    @Volatile private var waitingForWake = false
+
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             Log.i(TAG, "projection stopped by system")
@@ -55,8 +62,34 @@ class SyncService : Service() {
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             Log.i(TAG, "screen off")
-            session?.let { s -> shutDown(s) { it.applyOff() } }
+            val s = session ?: return
+            if (App.settings.startOnWake) waitForWake()
+            shutDown(s) { it.applyOff() }
         }
+    }
+
+    /** Registered only while [waitingForWake]: reopens the app, which asks for capture again and resumes syncing. */
+    private val screenOn = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!waitingForWake) return
+            Log.i(TAG, "screen on: resuming")
+            stopWaiting()
+            startActivity(MainActivity.autostartIntent(this@SyncService))
+            if (session == null) leave()
+        }
+    }
+
+    private fun waitForWake() {
+        if (waitingForWake) return
+        waitingForWake = true
+        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
+        startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.notification_waiting)))
+    }
+
+    private fun stopWaiting() {
+        if (!waitingForWake) return
+        waitingForWake = false
+        try { unregisterReceiver(screenOn) } catch (_: IllegalArgumentException) {}
     }
 
     inner class LocalBinder : Binder() {
@@ -80,10 +113,11 @@ class SyncService : Service() {
             ACTION_START -> handleStart(intent)
             ACTION_STOP -> {
                 Log.i(TAG, "stop requested")
+                stopWaiting()
                 val s = session
                 if (s != null) shutDown(s, null) else leave()
             }
-            else -> if (session == null) leave()
+            else -> if (session == null && !waitingForWake) leave()
         }
         return START_NOT_STICKY
     }
@@ -101,6 +135,7 @@ class SyncService : Service() {
                 if (existing.shuttingDown.get()) "shutting down" else "running")
             return
         }
+        stopWaiting()
         var s: Session? = null
         try {
             val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
@@ -113,7 +148,7 @@ class SyncService : Service() {
             session = cur
             val src = ProjectionFrameSource(mp, projectionCallback)
             cur.source = src
-            val snk = WizSink(App.wiz)
+            val snk = BulbRouter(App.settings, WizSink(App.wiz), TuyaSink())
             cur.sink = snk
             val refinder = BulbRefinder(App.settings, ::discoverWithLock) { mac, from, to ->
                 Log.i(TAG, "bulb $mac moved $from -> $to")
@@ -126,9 +161,14 @@ class SyncService : Service() {
             cur.loopThread = Thread({
                 Log.i(TAG, "loop started")
                 try {
-                    eng.runLoop { cur.stopping }
+                    eng.runLoop { cur.stopping || sleepTimerDue() }
                 } finally {
                     Log.i(TAG, "loop stopped")
+                    // the sleep timer ended the loop by itself: release the session like Stop would
+                    if (!cur.stopping) {
+                        App.settings.sleepAtMs = 0L
+                        shutDown(cur, null)
+                    }
                 }
             }, "wizsync-loop").also { it.start() }
         } catch (e: Exception) {
@@ -146,6 +186,7 @@ class SyncService : Service() {
      */
     private fun shutDown(s: Session, before: ((SyncEngine) -> Unit)?) {
         if (!s.shuttingDown.compareAndSet(false, true)) return
+        App.settings.sleepAtMs = 0L // a sleep timer belongs to one sync session
         Thread({
             try {
                 s.engine?.let { e -> before?.invoke(e) }
@@ -155,7 +196,7 @@ class SyncService : Service() {
                 Log.w(TAG, "shutdown", e)
             } finally {
                 release(s)
-                main.post { if (session == null) leave() }
+                main.post { if (session == null && !waitingForWake) leave() }
             }
         }, "wizsync-shutdown").start()
     }
@@ -180,20 +221,31 @@ class SyncService : Service() {
         val lock = wifi.createMulticastLock("wizsync-refind")
         try {
             lock.acquire()
-            return App.wiz.discover()
+            // Tuya bulbs are matched by device ID the same way WiZ bulbs are matched by MAC
+            if (App.settings.bulbs.none { it.type == BulbType.TUYA }) return App.wiz.discover()
+            var tuya = emptyList<Discovered>()
+            val t = Thread { tuya = TuyaDiscovery.listen().map { Discovered(it.ip, it.devId) } }.also { it.start() }
+            val wiz = App.wiz.discover()
+            t.join()
+            return wiz + tuya
         } finally {
             if (lock.isHeld) lock.release()
         }
     }
 
+    private fun sleepTimerDue(): Boolean {
+        val at = App.settings.sleepAtMs
+        return at > 0 && System.currentTimeMillis() >= at
+    }
+
     override fun onDestroy() {
+        stopWaiting()
         session?.let { it.stopping = true; release(it) }
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
-    private fun buildNotification(): Notification {
-        val text = "WiZ Sync is syncing your lights"
+    private fun buildNotification(text: String = getString(R.string.notification_syncing)): Notification {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(

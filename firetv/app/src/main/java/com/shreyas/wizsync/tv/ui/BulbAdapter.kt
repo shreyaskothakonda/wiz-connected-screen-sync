@@ -61,6 +61,11 @@ class BulbAdapter(
             b.root.setOnClickListener {
                 val pos = bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                // a Wipro bulb without its key cannot sync yet: Select opens the menu (Enter local key) instead
+                if (items[pos].needsKey) {
+                    onMenu(items[pos])
+                    return@setOnClickListener
+                }
                 val toggled = items[pos].copy(enabled = !items[pos].enabled)
                 items[pos] = toggled
                 bindTick(toggled)
@@ -87,7 +92,12 @@ class BulbAdapter(
             b.root.scaleX = s
             b.root.scaleY = s
             b.name.text = bulb.name
-            b.ip.text = bulb.ip
+            b.ip.text = listOfNotNull(
+                bulb.ip,
+                bulb.zone.short.ifEmpty { null },
+                bulb.group.ifEmpty { null },
+                if (bulb.needsKey) b.root.context.getString(R.string.tile_needs_key) else null,
+            ).joinToString(" · ")
             bindTick(bulb)
             bindBadge(bulb)
         }

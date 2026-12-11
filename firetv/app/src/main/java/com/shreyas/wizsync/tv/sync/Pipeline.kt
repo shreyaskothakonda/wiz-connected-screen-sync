@@ -25,10 +25,11 @@ class Pipeline(val clock: () -> Long = System::nanoTime) {
 
     /**
      * Returns the command to send, or null when the dead-band says the bulbs are already close enough.
+     * [cropBars] lets a caller that already trimmed the bars (before cutting out a zone) skip doing it again.
      * [brightness] is the preset's slider value: the min brightness for FOLLOW, the fixed level for FIXED.
      */
-    fun step(frame: Frame, preset: Preset, brightness: Int): BulbCommand? {
-        val source = if (preset.ignoreBlackBars) ColorMath.cropBlackBars(frame) else frame
+    fun step(frame: Frame, preset: Preset, brightness: Int, cropBars: Boolean = preset.ignoreBlackBars): BulbCommand? {
+        val source = if (cropBars) ColorMath.cropBlackBars(frame) else frame
         val raw = ColorMath.boostSaturation(preset.mode.extract(source), preset.saturation)
         val s = ColorMath.smooth(smoothed, raw, preset.smoothing.pow(10f / preset.rate))
         smoothed = s
