@@ -151,7 +151,7 @@ object ColorMath {
         return Frame(outW, outH, out)
     }
 
-    /** The part of [f] a bulb in [zone] follows: a half, the centre quarter, or the whole frame. */
+    /** The part of [f] a bulb in [zone] follows: a half, a corner quarter, the centre, or the whole frame. */
     fun zoneCrop(f: Frame, zone: Zone): Frame {
         val w = f.width
         val h = f.height
@@ -162,6 +162,10 @@ object ColorMath {
             Zone.TOP -> listOf(0, 0, w, h / 2)
             Zone.BOTTOM -> listOf(0, h - h / 2, w, h)
             Zone.CENTER -> listOf(w / 4, h / 4, w - w / 4, h - h / 4)
+            Zone.TOP_LEFT -> listOf(0, 0, w / 2, h / 2)
+            Zone.TOP_RIGHT -> listOf(w - w / 2, 0, w, h / 2)
+            Zone.BOTTOM_LEFT -> listOf(0, h - h / 2, w / 2, h)
+            Zone.BOTTOM_RIGHT -> listOf(w - w / 2, h - h / 2, w, h)
         }
         val outW = x1 - x0
         val outH = y1 - y0

@@ -8,10 +8,18 @@ enum class Zone(val id: String, val label: String) {
     TOP("top", "Top half"),
     BOTTOM("bottom", "Bottom half"),
     CENTER("center", "Centre"),
+    TOP_LEFT("top_left", "Top left"),
+    TOP_RIGHT("top_right", "Top right"),
+    BOTTOM_LEFT("bottom_left", "Bottom left"),
+    BOTTOM_RIGHT("bottom_right", "Bottom right"),
     ;
 
-    /** Short form shown on a bulb tile; empty for the whole screen. */
-    val short: String get() = if (this == FULL) "" else label.substringBefore(' ')
+    /** Short form shown on a bulb tile; empty for the whole screen. Corners keep both words. */
+    val short: String get() = when {
+        this == FULL -> ""
+        id.contains('_') -> label
+        else -> label.substringBefore(' ')
+    }
 
     companion object {
         fun byId(id: String?): Zone = entries.firstOrNull { it.id == id } ?: FULL

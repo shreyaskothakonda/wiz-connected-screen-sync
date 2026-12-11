@@ -202,7 +202,7 @@ function setStatus(text, cls = '') { const s = $('#status'); s.textContent = tex
 
 // ---- bulbs
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
-const ZONES = [['full', 'Whole screen'], ['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Centre']];
+const ZONES = [['full', 'Whole screen'], ['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Centre'], ['top_left', 'Top left'], ['top_right', 'Top right'], ['bottom_left', 'Bottom left'], ['bottom_right', 'Bottom right']];
 let lastStatus = {zones: {}};
 let health = {};  // bulb id -> true (answering) | false (silent) | null (not checked)
 function paintDots() { document.querySelectorAll('.dot').forEach(d => { const c = lastStatus.zones && lastStatus.zones[d.dataset.zone]; d.style.background = c ? `rgb(${c.join(',')})` : '#000'; }); }

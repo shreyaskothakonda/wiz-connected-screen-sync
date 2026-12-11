@@ -60,6 +60,19 @@ class FeaturesTest {
         assertEquals(f, ColorMath.zoneCrop(f, Zone.FULL))
     }
 
+    @Test fun `corner zones each follow their own quarter`() {
+        val w = 8; val h = 4
+        val px = IntArray(w * h) { i -> val x = i % w; val y = i / w; (if (y < h / 2) 0x100000 else 0x200000) + (if (x < w / 2) 1 else 2) }
+        val f = Frame(w, h, px)
+        assertTrue(ColorMath.zoneCrop(f, Zone.TOP_LEFT).px.all { it == 0x100001 })
+        assertTrue(ColorMath.zoneCrop(f, Zone.TOP_RIGHT).px.all { it == 0x100002 })
+        assertTrue(ColorMath.zoneCrop(f, Zone.BOTTOM_LEFT).px.all { it == 0x200001 })
+        assertTrue(ColorMath.zoneCrop(f, Zone.BOTTOM_RIGHT).px.all { it == 0x200002 })
+        assertEquals(4 * 2, ColorMath.zoneCrop(f, Zone.TOP_LEFT).px.size)
+        assertEquals("Top left", Zone.TOP_LEFT.short)
+        assertEquals(Zone.BOTTOM_RIGHT, Zone.byId("bottom_right"))
+    }
+
     @Test fun `intensity moves smoothing and saturation and moderate changes nothing`() {
         val movie = Presets.MOVIE
         assertEquals(movie, Intensity.MODERATE.apply(movie))

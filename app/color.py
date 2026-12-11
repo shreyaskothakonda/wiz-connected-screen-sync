@@ -74,7 +74,7 @@ def crop_black_bars(img: np.ndarray, threshold: float = 14.0, min_keep: float = 
     return out
 
 
-ZONES = ("full", "left", "right", "top", "bottom", "center")
+ZONES = ("full", "left", "right", "top", "bottom", "center", "top_left", "top_right", "bottom_left", "bottom_right")
 
 
 def zone_crop(img: np.ndarray, zone: str) -> np.ndarray:
@@ -87,6 +87,14 @@ def zone_crop(img: np.ndarray, zone: str) -> np.ndarray:
         return img[: h // 2]
     if zone == "bottom":
         return img[h - h // 2:]
+    if zone == "top_left":
+        return img[: h // 2, : w // 2]
+    if zone == "top_right":
+        return img[: h // 2, w - w // 2:]
+    if zone == "bottom_left":
+        return img[h - h // 2:, : w // 2]
+    if zone == "bottom_right":
+        return img[h - h // 2:, w - w // 2:]
     if zone == "center":
         return img[h // 4: h - h // 4, w // 4: w - w // 4]
     return img
