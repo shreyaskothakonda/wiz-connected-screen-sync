@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- In-app title and notification title. -->
+    <string name="app_name">WiZ Sync</string>
+    <!-- Store-facing product name: installed-app label and Appstore display title. Leads with what the app
+         does; "WiZ" appears only descriptively to state compatibility (docs/appstore-checklist.md, section 8). -->
+    <string name="store_name">Screen Sync for WiZ lights</string>
+    <string name="affiliation_note">Not affiliated with Signify or WiZ. WiZ is a trademark of Signify Holding B.V.</string>
+    <string name="notification_channel_name">WiZ Sync</string>
+
+    <string name="section_bulbs">Bulbs</string>
+    <string name="section_preset">Preset</string>
+    <string name="find_bulbs">Find bulbs</string>
+    <string name="no_bulbs_hint">No bulbs yet. Choose Find bulbs.</string>
+    <string name="bulb_unresponsive">Bulb not responding</string>
+    <string name="status_bulb_unresponsive">Bulb %1$s not responding</string>
+    <string name="percent_format">%d%%</string>
+    <string name="badge_glyph">!</string>
+    <string name="brightness_hint">◀ ▶ adjusts in steps of 5</string>
+    <string name="consent_note">Fire OS asks for screen-capture permission when you start (tick Don\'t show again to skip it next time).</string>
+
+    <string name="preset_desc_instant">Average colour, no smoothing, 30 updates a second</string>
+    <string name="preset_desc_movie">Smoothed average colour, follows brightness</string>
+    <string name="preset_desc_gaming">Dominant colour, fast</string>
+    <string name="preset_desc_ambient">Slow, steady average colour at a fixed level</string>
+    <string name="preset_desc_party">Most saturated colour, maximum punch</string>
+
+    <string name="status_capture_needed">Capture permission needed</string>
+    <string name="status_searching">Searching for bulbs…</string>
+    <string name="status_search_failed">Search failed. Check Wi-Fi.</string>
+    <string name="status_no_bulbs_found">No bulbs found. Enable local communication in the WiZ app.</string>
+    <plurals name="status_found_bulbs">
+        <item quantity="one">Found %d bulb</item>
+        <item quantity="other">Found %d bulbs</item>
+    </plurals>
+
+    <string name="menu_rename">Rename</string>
+    <string name="menu_identify">Identify</string>
+    <string name="menu_remove">Remove</string>
+    <string name="rename_title">Rename bulb</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+
+    <string name="notification_syncing">WiZ Sync is syncing your lights</string>
+    <string name="notification_waiting">Waiting for the TV to wake up</string>
+
+    <string name="settings">Settings</string>
+    <string name="intensity_format">Intensity: %1$s</string>
+    <string name="sleep_off">Sleep timer: Off</string>
+    <string name="sleep_format">Sleep in %1$d min</string>
+    <string name="status_sleep_suffix">\u0020· sleeps in %1$d min</string>
+    <string name="status_bulbs_need_key">%1$s needs its local key (bulb menu)</string>
+
+    <string name="menu_zone">Screen zone: %1$s</string>
+    <string name="menu_group">Group: %1$s</string>
+    <string name="menu_no_group">none</string>
+    <string name="menu_tuya_key">Enter local key</string>
+    <string name="zone_title">Which part of the screen?</string>
+    <string name="group_title">Group</string>
+    <string name="group_none">No group</string>
+    <string name="group_new">New group…</string>
+    <string name="group_new_title">Group name (e.g. Living room)</string>
+    <string name="tuya_key_title">Local key for %1$s</string>
+    <string name="tuya_key_hint">16 characters, from the Tuya IoT project or tinytuya wizard</string>
+    <string name="tuya_key_bad">A local key is exactly 16 characters</string>
+    <string name="tile_needs_key">needs local key</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="set_smoothing">Smoothing: %1$s</string>
+    <string name="set_saturation">Colour strength: %1$s</string>
+    <string name="set_lead">Latency compensation: %1$s</string>
+    <string name="set_rate">Updates per second: %1$s</string>
+    <string name="set_stop">When I press Stop: %1$s</string>
+    <string name="set_black">When the picture is black: %1$s</string>
+    <string name="set_wake">Start again when the TV wakes: %1$s</string>
+    <string name="set_reset">Reset all to defaults</string>
+    <string name="from_preset">Preset (%1$s)</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+</resources>

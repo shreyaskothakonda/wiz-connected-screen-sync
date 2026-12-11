@@ -1,0 +1,11 @@
+local.properties
+build/
+.gradle/
+*.iml
+.idea/
+.kotlin/
+keystore.properties
+*.jks
+*.keystore
+# local bulb list with Tuya keys, bundled into debug builds only
+seed/bulbs.json
