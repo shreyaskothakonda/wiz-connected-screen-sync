@@ -14,6 +14,9 @@ val keystoreProps = Properties().apply {
 val hasReleaseKeystore = keystoreProps.getProperty("storeFile")?.isNotBlank() == true
 
 android {
+    // Local-only bulb list with keys for debug builds: firetv/seed/bulbs.json is git-ignored.
+    sourceSets.getByName("debug").assets.srcDir(rootProject.file("seed"))
+
     namespace = "com.shreyas.wizsync.tv"
     compileSdk = 36
 

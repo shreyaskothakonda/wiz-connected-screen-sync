@@ -88,4 +88,20 @@ class SettingsTest {
         assertTrue(bulbs[0].enabled)
         assertEquals("WiZ BB", bulbs[1].name)
     }
+
+    @Test fun `seed adds tuya bulbs with keys but never overwrites a key entered on the TV`() {
+        val s = Settings(MapStore())
+        s.upsertTuya(listOf(TuyaFound("10.0.0.2", "devA", "3.5")))
+        s.setTuyaKey("devA", "typed-on-tv")
+        s.seedTuya(listOf(TuyaSeed("devA", "10.0.0.2", "from-seed", "Bedroom"), TuyaSeed("devB", "10.0.0.7", "kb", "Living Room")))
+        val a = s.bulbs.first { it.mac == "devA" }
+        val b = s.bulbs.first { it.mac == "devB" }
+        assertEquals("typed-on-tv", a.tuyaKey)
+        assertEquals("Bedroom", a.name)
+        assertEquals("kb", b.tuyaKey)
+        assertEquals("Living Room", b.name)
+        assertTrue(b.enabled)
+        s.seedTuya(listOf(TuyaSeed("devB", "10.0.0.7", "kb", "Living Room"))) // second launch changes nothing
+        assertEquals(2, s.bulbs.count { it.type == BulbType.TUYA })
+    }
 }
