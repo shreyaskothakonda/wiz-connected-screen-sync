@@ -29,14 +29,14 @@ class PipelineTest {
         assertEquals(0.45f, Presets.MOVIE.smoothing)
         assertEquals(1.4f, Presets.MOVIE.saturation)
         assertEquals(BrightnessMode.FOLLOW, Presets.MOVIE.brightnessMode)
-        assertEquals(15, Presets.MOVIE.defaultBrightness)
+        assertEquals(100, Presets.MOVIE.defaultBrightness)
         assertEquals(80, Presets.MOVIE.leadMs)
         assertEquals(20f, Presets.MOVIE.rate)
         assertTrue(Presets.MOVIE.ignoreBlackBars)
 
         assertEquals(Mode.DOMINANT, Presets.GAMING.mode)
         assertEquals(0.05f, Presets.GAMING.smoothing)
-        assertEquals(20, Presets.GAMING.defaultBrightness)
+        assertEquals(100, Presets.GAMING.defaultBrightness)
         assertFalse(Presets.GAMING.ignoreBlackBars)
 
         assertEquals(BrightnessMode.FIXED, Presets.AMBIENT.brightnessMode)

@@ -40,4 +40,41 @@
     <string name="rename_title">Rename bulb</string>
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>
+
+    <string name="notification_syncing">WiZ Sync is syncing your lights</string>
+    <string name="notification_waiting">Waiting for the TV to wake up</string>
+
+    <string name="settings">Settings</string>
+    <string name="intensity_format">Intensity: %1$s</string>
+    <string name="sleep_off">Sleep timer: Off</string>
+    <string name="sleep_format">Sleep in %1$d min</string>
+    <string name="status_sleep_suffix">\u0020· sleeps in %1$d min</string>
+    <string name="status_bulbs_need_key">%1$s needs its local key (bulb menu)</string>
+
+    <string name="menu_zone">Screen zone: %1$s</string>
+    <string name="menu_group">Group: %1$s</string>
+    <string name="menu_no_group">none</string>
+    <string name="menu_tuya_key">Enter local key</string>
+    <string name="zone_title">Which part of the screen?</string>
+    <string name="group_title">Group</string>
+    <string name="group_none">No group</string>
+    <string name="group_new">New group…</string>
+    <string name="group_new_title">Group name (e.g. Living room)</string>
+    <string name="tuya_key_title">Local key for %1$s</string>
+    <string name="tuya_key_hint">16 characters, from the Tuya IoT project or tinytuya wizard</string>
+    <string name="tuya_key_bad">A local key is exactly 16 characters</string>
+    <string name="tile_needs_key">needs local key</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="set_smoothing">Smoothing: %1$s</string>
+    <string name="set_saturation">Colour strength: %1$s</string>
+    <string name="set_lead">Latency compensation: %1$s</string>
+    <string name="set_rate">Updates per second: %1$s</string>
+    <string name="set_stop">When I press Stop: %1$s</string>
+    <string name="set_black">When the picture is black: %1$s</string>
+    <string name="set_wake">Start again when the TV wakes: %1$s</string>
+    <string name="set_reset">Reset all to defaults</string>
+    <string name="from_preset">Preset (%1$s)</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
 </resources>

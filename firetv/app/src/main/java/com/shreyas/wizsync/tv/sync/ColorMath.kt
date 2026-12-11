@@ -151,6 +151,26 @@ object ColorMath {
         return Frame(outW, outH, out)
     }
 
+    /** The part of [f] a bulb in [zone] follows: a half, the centre quarter, or the whole frame. */
+    fun zoneCrop(f: Frame, zone: Zone): Frame {
+        val w = f.width
+        val h = f.height
+        val (x0, y0, x1, y1) = when (zone) {
+            Zone.FULL -> return f
+            Zone.LEFT -> listOf(0, 0, w / 2, h)
+            Zone.RIGHT -> listOf(w - w / 2, 0, w, h)
+            Zone.TOP -> listOf(0, 0, w, h / 2)
+            Zone.BOTTOM -> listOf(0, h - h / 2, w, h)
+            Zone.CENTER -> listOf(w / 4, h / 4, w - w / 4, h - h / 4)
+        }
+        val outW = x1 - x0
+        val outH = y1 - y0
+        if (outW <= 0 || outH <= 0) return f
+        val out = IntArray(outW * outH)
+        for (y in 0 until outH) System.arraycopy(f.px, (y0 + y) * w + x0, out, y * outW, outW)
+        return Frame(outW, outH, out)
+    }
+
     /** Scales saturation by [amount] (1.0 = unchanged), clamped to 1. Greys stay grey. */
     fun boostSaturation(c: Rgb, amount: Float): Rgb {
         val r = c[0] / 255f
@@ -179,7 +199,7 @@ object ColorMath {
     }
 
     /** HSV to RGB with all components in 0..1. */
-    private fun hsvToRgb(h: Float, s: Float, v: Float): Rgb {
+    fun hsvToRgb(h: Float, s: Float, v: Float): Rgb {
         val i = (h * 6f).toInt()
         val f = h * 6f - i
         val p = v * (1f - s)

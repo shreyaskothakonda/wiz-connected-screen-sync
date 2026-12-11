@@ -11,7 +11,7 @@ class SettingsTest {
         val s = Settings(MapStore())
         assertEquals("instant", s.presetId)
         assertEquals(100, s.brightnessFor("instant"))
-        assertEquals(15, s.brightnessFor("movie"))
+        assertEquals(100, s.brightnessFor("movie"))
         assertEquals(100, s.brightnessFor("party"))
         assertTrue(s.bulbs.isEmpty())
     }
@@ -67,7 +67,7 @@ class SettingsTest {
         val m = MapStore()
         m.put("settings", """{"preset":"movie","brightness":{"movie":"x","party":500,"ambient":3},"bulbs":[]}""")
         val s = Settings(m)
-        assertEquals(15, s.brightnessFor("movie"))
+        assertEquals(100, s.brightnessFor("movie"))
         assertEquals(100, s.brightnessFor("party"))
         assertEquals(10, s.brightnessFor("ambient"))
     }

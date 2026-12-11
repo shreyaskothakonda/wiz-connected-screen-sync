@@ -39,9 +39,12 @@ class SyncEngine(
     /** IPs that must receive no sends (used while identifying a bulb). */
     val muted: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    private val pipeline = Pipeline(clock)
+    /** One colour pipeline per screen zone in use; each bulb follows its own zone. */
+    private val pipelines = HashMap<Zone, Pipeline>()
+    private val lastCmdByZone = HashMap<Zone, BulbCommand>()
     private val lastSentByIp = HashMap<String, BulbCommand>()
-    private var lastPipelineCmd: BulbCommand? = null
+    private var shownCmd: BulbCommand? = null
+    private var lastDriftNs = -1L
     private var previousEnabled: Set<String> = emptySet()
 
     private var blackSinceNs = -1L
@@ -64,12 +67,12 @@ class SyncEngine(
 
     fun runLoop(stop: () -> Boolean) {
         try {
-            state = SyncState.Syncing(0f, lastPipelineCmd ?: WARM_WHITE)
+            state = SyncState.Syncing(0f, shownCmd ?: WARM_WHITE)
             while (!stop()) {
                 val t0 = clock()
                 tick(t0)
                 val elapsedMs = (clock() - t0) / 1_000_000
-                val periodMs = (1000f / Presets.byId(settings.presetId).rate).toLong()
+                val periodMs = (1000f / settings.effectivePreset().rate).toLong()
                 if (periodMs > elapsedMs) sleep(periodMs - elapsedMs)
             }
         } finally {
@@ -78,11 +81,15 @@ class SyncEngine(
         }
     }
 
-    /** Sends [WARM_WHITE] to every enabled, unmuted bulb. Does not change [state]. */
+    /** Applies the stop action (warm white, off, or leave alone) to every enabled, unmuted bulb. Does not change [state]. */
     @Synchronized
     fun applyResting() {
         if (off) return
-        for (ip in enabledIps()) if (ip !in muted) sendTo(ip, WARM_WHITE)
+        when (settings.stopAction) {
+            StopAction.WARM -> for (ip in enabledIps()) if (ip !in muted) sendTo(ip, WARM_WHITE)
+            StopAction.OFF -> for (ip in enabledIps()) if (ip !in muted) sink.setState(ip, false)
+            StopAction.LEAVE -> Unit
+        }
     }
 
     /**
@@ -103,7 +110,7 @@ class SyncEngine(
     fun restore(ip: String) {
         when {
             off -> sink.setState(ip, false)
-            state !is SyncState.Syncing || ip !in enabledIps() || lastPipelineCmd == null ->
+            state !is SyncState.Syncing || ip !in enabledIps() || zoneOf(ip)?.let { lastCmdByZone[it] } == null ->
                 sendTo(ip, WARM_WHITE)
             else -> forget(ip)
         }
@@ -121,8 +128,9 @@ class SyncEngine(
         if (off) return
         val frame = source.latest() ?: return
         lastTickNs = nowNs
-        val preset = Presets.byId(settings.presetId)
-        val enabled = enabledIps()
+        val preset = settings.effectivePreset()
+        val bulbs = settings.enabledBulbs()
+        val enabled = bulbs.map { it.ip }
         restDisabled(enabled)
         countFrame(nowNs)
 
@@ -142,16 +150,29 @@ class SyncEngine(
             blackSinceNs = -1L
         }
 
-        val cmd = pipeline.step(frame, preset, settings.brightnessFor(preset.id))
-        if (cmd != null) lastPipelineCmd = cmd
-        for (ip in enabled) {
-            if (ip in muted) continue
+        // bars are trimmed once for the whole picture, then each zone is cut from what is left (as app/engine.py does)
+        val picture = if (preset.ignoreBlackBars) ColorMath.cropBlackBars(frame) else frame
+        val brightness = settings.brightnessFor(preset.id)
+        val zones = bulbs.map { it.zone }.distinct()
+        pipelines.keys.retainAll(zones.toSet())
+        val fresh = HashMap<Zone, BulbCommand>()
+        for (zone in zones) {
+            val pipe = pipelines.getOrPut(zone) { Pipeline(clock) }
+            val cmd = pipe.step(ColorMath.zoneCrop(picture, zone), preset, brightness, cropBars = false)
+            if (cmd != null) {
+                fresh[zone] = cmd
+                lastCmdByZone[zone] = cmd
+            }
+        }
+        for (b in bulbs) {
+            if (b.ip in muted) continue
             // the pipeline's dead-band only knows its own history; re-sync any bulb that shows something else
-            val toSend = cmd ?: lastPipelineCmd?.takeIf { lastSentByIp[ip] != it }
-            if (toSend != null) sendTo(ip, toSend)
+            val toSend = fresh[b.zone] ?: lastCmdByZone[b.zone]?.takeIf { lastSentByIp[b.ip] != it }
+            if (toSend != null) sendTo(b.ip, toSend)
         }
         pingIfDue(enabled, nowNs)
-        val shown = lastPipelineCmd ?: WARM_WHITE
+        shownCmd = lastCmdByZone[Zone.FULL] ?: zones.firstNotNullOfOrNull { lastCmdByZone[it] } ?: shownCmd
+        val shown = shownCmd ?: WARM_WHITE
         val current = state
         if (current !is SyncState.Syncing || current.fps != fps || current.color != shown) {
             state = SyncState.Syncing(fps, shown)
@@ -159,6 +180,8 @@ class SyncEngine(
     }
 
     private fun enabledIps(): List<String> = settings.enabledBulbs().map { it.ip }
+
+    private fun zoneOf(ip: String): Zone? = settings.enabledBulbs().firstOrNull { it.ip == ip }?.zone
 
     /** A bulb that was ticked last time and is not now gets one [WARM_WHITE]. */
     private fun restDisabled(enabled: List<String>) {
@@ -192,23 +215,53 @@ class SyncEngine(
         fadeFrom.clear()
         fadeFrom.putAll(lastSentByIp)
         for (ip in enabled) lastPingNs[ip] = nowNs
+        lastDriftNs = -1L
         state = SyncState.PausedNoPicture
     }
 
-    /** At most one interpolated command per tick toward [WARM_WHITE] over [FADE_NS], then exactly [WARM_WHITE], then silence. */
+    /**
+     * What the bulbs show while the picture stays black (the black action): a fixed colour, the drift colour at
+     * [nowNs], or null for "keep the last colour".
+     */
+    private fun blackTarget(nowNs: Long): BulbCommand? {
+        val action = settings.blackAction
+        return action.fixed ?: if (action == BlackAction.DRIFT) driftColour(nowNs) else null
+    }
+
+    /**
+     * At most one interpolated command per tick toward the black-action colour over [FADE_NS], then exactly that
+     * colour, then silence; the drift keeps moving afterwards with one update every [DRIFT_EVERY_NS].
+     * "Keep the last colour" sends nothing at all.
+     */
     private fun fadeToResting(enabled: List<String>, nowNs: Long) {
-        if (fadeDone) return
+        val action = settings.blackAction
+        if (fadeDone) {
+            if (action == BlackAction.DRIFT && nowNs - lastDriftNs >= DRIFT_EVERY_NS) {
+                lastDriftNs = nowNs
+                val c = driftColour(nowNs)
+                for (ip in enabled) if (ip !in muted) sendTo(ip, c)
+            }
+            return
+        }
+        val target = blackTarget(nowNs)
+        if (target == null) {
+            fadeDone = true
+            return
+        }
         val f = minOf(1f, (nowNs - pausedAtNs).toFloat() / FADE_NS)
         for (ip in enabled) {
             if (ip in muted) continue
             val from = fadeFrom[ip]
             if (from == null) {
-                if (ip !in lastSentByIp) sendTo(ip, WARM_WHITE) // nothing to fade from: rest once
+                if (ip !in lastSentByIp) sendTo(ip, target) // nothing to fade from: rest once
             } else if (f > 0f) {
-                sendTo(ip, if (f >= 1f) WARM_WHITE else lerp(from, WARM_WHITE, f))
+                sendTo(ip, if (f >= 1f) target else lerp(from, target, f))
             }
         }
-        if (f >= 1f) fadeDone = true
+        if (f >= 1f) {
+            fadeDone = true
+            lastDriftNs = nowNs
+        }
     }
 
     private fun lerp(a: BulbCommand, b: BulbCommand, f: Float) = BulbCommand(
@@ -269,5 +322,6 @@ class SyncEngine(
         const val FADE_NS = 500_000_000f
         const val PING_EVERY_SENDS = 60
         const val REFIND_EVERY_NS = 10_000_000_000L
+        const val DRIFT_EVERY_NS = 250_000_000L
     }
 }

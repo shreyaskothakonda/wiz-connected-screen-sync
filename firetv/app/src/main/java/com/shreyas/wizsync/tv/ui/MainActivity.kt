@@ -15,6 +15,7 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.TextView
+import com.shreyas.wizsync.tv.tuya.TuyaDiscovery
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -40,6 +41,10 @@ class MainActivity : AppCompatActivity() {
         onMenu = { b -> menu.show(b) },
     )
     private val menu = BulbMenuDialog(this, App.settings, { binder?.engine }, { refreshBulbs() })
+    private val settingsDialog = SettingsDialog(this, App.settings) { renderPreset() }
+
+    /** Set when the app was opened to resume syncing (TV woke up, or boot): start as soon as possible. */
+    private var autostart = false
     private val main = Handler(Looper.getMainLooper())
 
     private var binder: SyncService.LocalBinder? = null
@@ -79,8 +84,8 @@ class MainActivity : AppCompatActivity() {
             adapter.setUnhealthy(unhealthy)
             if (unhealthy != unhealthyIps) {
                 unhealthyIps = unhealthy
-                render()
             }
+            render() // also counts the sleep timer down
             main.postDelayed(this, POLL_MS)
         }
     }
@@ -96,6 +101,12 @@ class MainActivity : AppCompatActivity() {
 
         buildPresetChips()
         ui.findBulbs.setOnClickListener { findBulbs() }
+        ui.intensity.setOnClickListener {
+            App.settings.setIntensity(App.settings.intensity.next())
+            renderPreset()
+        }
+        ui.sleepTimer.setOnClickListener { cycleSleepTimer() }
+        ui.settings.setOnClickListener { settingsDialog.show() }
         ui.startStop.setOnClickListener { onStartStop() }
         ui.brightnessRow.setOnKeyListener { _, keyCode, event ->
             // Only fires while the row has focus, so LEFT/RIGHT elsewhere keep moving focus.
@@ -115,6 +126,20 @@ class MainActivity : AppCompatActivity() {
         renderPreset()
         render()
         ui.root.post { focusDefault() }
+        handleAutostart(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleAutostart(intent)
+    }
+
+    private fun handleAutostart(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_AUTOSTART, false) != true) return
+        intent.removeExtra(EXTRA_AUTOSTART)
+        autostart = true
+        // give the service a moment to bind so a sync that is somehow still running is not started twice
+        main.postDelayed({ if (!running && vm.canStart) onStartStop() else autostart = false }, AUTOSTART_DELAY_MS)
     }
 
     override fun onStart() {
@@ -136,7 +161,8 @@ class MainActivity : AppCompatActivity() {
     // ---- rendering --------------------------------------------------------------------------------------
 
     private fun render() {
-        ui.status.text = notice ?: unresponsiveText() ?: vm.statusText(state)
+        ui.status.text = notice ?: unresponsiveText() ?: needsKeyText() ?: (vm.statusText(state) + sleepSuffix())
+        ui.sleepTimer.text = sleepMinutesLeft()?.let { getString(R.string.sleep_format, it) } ?: getString(R.string.sleep_off)
         ui.startStop.text = vm.startLabel(state)
         val startEnabled = vm.canStart || running
         ui.startStop.isEnabled = startEnabled
@@ -149,6 +175,37 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getColor(this, R.color.wiz_border)
         }
         (ui.swatch.background.mutate() as GradientDrawable).setColor(argb)
+    }
+
+    /** Minutes left on the sleep timer (rounded up), or null when it is off. */
+    private fun sleepMinutesLeft(): Int? {
+        val at = App.settings.sleepAtMs
+        if (at <= 0) return null
+        val left = at - System.currentTimeMillis()
+        if (left <= 0) return null
+        return ((left + 59_999) / 60_000).toInt()
+    }
+
+    private fun sleepSuffix(): String =
+        if (running) sleepMinutesLeft()?.let { getString(R.string.status_sleep_suffix, it) } ?: "" else ""
+
+    /** When idle and a found Wipro bulb still has no key, says so (it cannot be ticked until it has one). */
+    private fun needsKeyText(): String? {
+        if (running) return null
+        val b = App.settings.bulbs.firstOrNull { it.needsKey } ?: return null
+        return getString(R.string.status_bulbs_need_key, b.name)
+    }
+
+    /** Off -> 30 -> 60 -> 90 min -> Off. A new choice always counts from now. */
+    private fun cycleSleepTimer() {
+        val next = when (sleepMinutesLeft()) {
+            null -> 30
+            in 1..30 -> 60
+            in 31..60 -> 90
+            else -> 0
+        }
+        App.settings.sleepAtMs = if (next == 0) 0L else System.currentTimeMillis() + next * 60_000L
+        render()
     }
 
     /** While syncing, names the first bulb the engine reports as not responding. */
@@ -166,6 +223,7 @@ class MainActivity : AppCompatActivity() {
             chip.isSelected = chip.tag == preset.id
         }
         ui.presetDesc.setText(descriptionFor(preset.id))
+        ui.intensity.text = getString(R.string.intensity_format, App.settings.intensity.label)
         ui.brightnessTitle.text = vm.brightnessTitle()
         ui.brightnessValue.text = getString(R.string.percent_format, vm.brightnessPercent())
         ui.brightnessFill.pivotX = 0f
@@ -177,6 +235,7 @@ class MainActivity : AppCompatActivity() {
         shownBulbs = bulbs
         adapter.submit(bulbs, binder?.engine?.unhealthy ?: emptySet())
         ui.noBulbs.visibility = if (bulbs.isEmpty()) View.VISIBLE else View.GONE
+        buildGroupChips()
         render()
         ui.root.post { if (currentFocus == null) focusDefault() }
     }
@@ -193,6 +252,27 @@ class MainActivity : AppCompatActivity() {
         Presets.AMBIENT.id -> R.string.preset_desc_ambient
         Presets.PARTY.id -> R.string.preset_desc_party
         else -> throw IllegalArgumentException("No description for preset $id")
+    }
+
+    /** One chip per group, ticked-looking when every bulb in it is ticked; Select toggles the whole group. */
+    private fun buildGroupChips() {
+        val groups = App.settings.groups()
+        val focusedGroup = (currentFocus?.tag as? String)?.removePrefix(GROUP_TAG)
+            ?.takeIf { currentFocus?.parent == ui.groupRow }
+        ui.groupRow.removeAllViews()
+        for (g in groups) {
+            val chip = LayoutInflater.from(this).inflate(R.layout.item_chip, ui.groupRow, false) as TextView
+            chip.text = g
+            chip.tag = GROUP_TAG + g
+            chip.isSelected = App.settings.bulbs.filter { it.group == g }.all { it.enabled }
+            chip.setOnClickListener {
+                App.settings.toggleGroup(g)
+                notice = null
+                refreshBulbs()
+            }
+            ui.groupRow.addView(chip)
+            if (g == focusedGroup) chip.post { chip.requestFocus() }
+        }
     }
 
     private fun buildPresetChips() {
@@ -230,9 +310,12 @@ class MainActivity : AppCompatActivity() {
         if (resultCode == RESULT_OK && data != null) {
             notice = null
             SyncService.start(this, resultCode, data)
+            // resumed on wake: get out of the way so the TV shows what the user was watching
+            if (autostart) moveTaskToBack(true)
         } else {
             notice = getString(R.string.status_capture_needed)
         }
+        autostart = false
         render()
     }
 
@@ -247,7 +330,14 @@ class MainActivity : AppCompatActivity() {
             val lock = wifi.createMulticastLock("wizsync")
             val found: List<Discovered>? = try {
                 lock.acquire()
-                App.wiz.discover().also { App.settings.upsertFromDiscovery(it) }
+                // Tuya bulbs announce themselves every few seconds; listen while WiZ is asked directly
+                var tuya = emptyList<com.shreyas.wizsync.tv.store.TuyaFound>()
+                val tuyaThread = Thread { tuya = TuyaDiscovery.listen() }.also { it.start() }
+                val wiz = App.wiz.discover()
+                App.settings.upsertFromDiscovery(wiz)
+                tuyaThread.join()
+                App.settings.upsertTuya(tuya)
+                wiz + tuya.map { Discovered(it.ip, it.devId) }
             } catch (_: Exception) {
                 null
             } finally {
@@ -268,9 +358,18 @@ class MainActivity : AppCompatActivity() {
         }, "wizsync-discover").start()
     }
 
-    private companion object {
-        const val REQUEST_CAPTURE = 1
-        const val POLL_MS = 1000L
-        const val DIMMED = 0.5f
+    companion object {
+        private const val EXTRA_AUTOSTART = "autostart"
+        private const val AUTOSTART_DELAY_MS = 600L
+        private const val GROUP_TAG = "group:"
+
+        /** Opens the app and starts syncing straight away (asks for capture first, as every Start does). */
+        fun autostartIntent(ctx: Context): Intent = Intent(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(EXTRA_AUTOSTART, true)
+
+        private const val REQUEST_CAPTURE = 1
+        private const val POLL_MS = 1000L
+        private const val DIMMED = 0.5f
     }
 }
