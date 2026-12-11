@@ -185,6 +185,24 @@ class Settings(private val store: KeyValueStore) {
         save()
     }
 
+    /**
+     * Adds Tuya bulbs from a local seed file (see firetv/seed/README.md) and fills in a missing key. A key already
+     * saved on the TV is left alone, so a key entered by hand wins over the seed.
+     */
+    @Synchronized
+    fun seedTuya(entries: List<TuyaSeed>) {
+        upsertTuya(entries.filter { e -> bulbState.none { it.type == BulbType.TUYA && it.mac == e.devId } }
+            .map { TuyaFound(it.ip, it.devId, it.version) })
+        for (e in entries) {
+            val cur = bulbState.firstOrNull { it.type == BulbType.TUYA && it.mac == e.devId } ?: continue
+            if (cur.tuyaKey.isEmpty() && e.key.isNotBlank()) {
+                setTuyaKey(cur.mac, e.key)
+                mutateBulb(cur.mac) { it.copy(tuyaVersion = e.version) }
+            }
+            if (e.name.isNotBlank() && cur.name.startsWith("Wipro ")) rename(cur.mac, e.name)
+        }
+    }
+
     /** Stores a Tuya bulb's local key and ticks the bulb. */
     @Synchronized
     fun setTuyaKey(id: String, key: String) = mutateBulb(id) { it.copy(tuyaKey = key.trim(), enabled = true) }
@@ -348,3 +366,6 @@ class Settings(private val store: KeyValueStore) {
         fun defaultName(mac: String): String = "WiZ " + mac.takeLast(4).uppercase()
     }
 }
+
+/** One bulb from the local seed file. */
+data class TuyaSeed(val devId: String, val ip: String, val key: String, val name: String = "", val version: String = "3.5")
