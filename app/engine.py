@@ -90,7 +90,7 @@ class Settings:
             raise ValueError("Bulb IP is required")
         old = next((b for b in self.bulbs if b["id"] == data.get("id")), None) if data.get("id") else None
         zone = data.get("zone") or (old or {}).get("zone") or "full"
-        if zone not in color.ZONES:
+        if not color.valid_zone(zone):
             raise ValueError("Unknown screen zone")
         bulb = {"id": old["id"] if old else uuid.uuid4().hex[:8], "type": t, "ip": ip, "zone": zone,
                 "name": str(data.get("name", "")).strip(), "enabled": bool(data.get("enabled", True))}
@@ -150,7 +150,7 @@ class Settings:
                 b["enabled"] = bool(enabled)
 
     def set_zone(self, bulb_id: str, zone: str):
-        if zone not in color.ZONES:
+        if not color.valid_zone(zone):
             raise ValueError("Unknown screen zone")
         for b in self.bulbs:
             if b["id"] == bulb_id:
