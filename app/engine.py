@@ -99,7 +99,9 @@ class Settings:
             bulb["mac"] = mac  # lets the bulb be found again when the router hands it a new address
         if t == "tuya":
             dev_id = str(data.get("dev_id", "")).strip()
-            key = str(data.get("key", "")).strip() or (old or {}).get("key", "")
+            # keep the saved key only for the same device: a new device ID must come with its own key
+            same = old and old.get("dev_id") == dev_id
+            key = str(data.get("key", "")).strip() or (old.get("key", "") if same else "")
             if not dev_id or not key:
                 raise ValueError("Tuya/Wipro bulbs need a device ID and local key")
             bulb.update(dev_id=dev_id, key=key, version=str(data.get("version") or "3.5"))
