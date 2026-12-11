@@ -12,6 +12,7 @@ site open in the same browser cannot drive the bulbs or read the config (CSRF, c
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
@@ -31,6 +32,20 @@ def _host_name(host: str) -> str:
     if host.startswith("["):
         return host[: host.find("]") + 1]
     return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+def _client_key(addr: str) -> str:
+    """Bucket for rate limiting: the IPv4 address, or the /64 for IPv6 (one device can hold a whole /64).
+    Parsed, so differently written forms of one address land in one bucket."""
+    try:
+        ip = ipaddress.ip_address(addr.split("%")[0])
+    except ValueError:
+        return addr
+    if ip.version == 6 and ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    if ip.version == 6:
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
 
 
 class Guard:
@@ -68,9 +83,7 @@ class Guard:
         return await self.app(scope, receive, send)
 
     async def _login(self, scope, receive, send):
-        who = (scope.get("client") or ("?",))[0]
-        if ":" in who:  # IPv6: one device can hold a whole /64, so count the prefix
-            who = ":".join(who.split(":")[:4])
+        who = _client_key((scope.get("client") or ("?",))[0])
         body = b""
         while True:
             msg = await receive()

@@ -124,3 +124,10 @@ def test_guessing_from_many_addresses_is_slowed_but_the_right_pin_still_works(mo
     assert late.post("/api/login", json={"pin": "111111"}).status_code == 403
     assert time.monotonic() - t >= 0.05  # slowed, not refused
     assert late.post("/api/login", json={"pin": "482913"}).status_code == 200
+
+
+def test_client_keys_group_ipv6_by_prefix_and_unmap_ipv4():
+    from app.security import _client_key
+    assert _client_key("2001:db8::1") == _client_key("2001:0db8:0:0:ffff::2") == "2001:db8::/64"
+    assert _client_key("::ffff:192.168.1.5") == "192.168.1.5"
+    assert _client_key("192.168.1.5") == "192.168.1.5"
