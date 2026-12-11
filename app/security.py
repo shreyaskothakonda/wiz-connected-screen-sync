@@ -22,6 +22,7 @@ COOKIE = "wizsync_auth"
 LOOPBACK = {"localhost", "127.0.0.1", "[::1]", "::1"}
 MAX_FAILS, LOCK_SECONDS = 5, 60  # per client address; each further lockout doubles, up to a day
 GLOBAL_FAILS, GLOBAL_WINDOW = 30, 600  # across all clients: past this, logins are slowed, never refused
+MAX_WAITING = 20
 GLOBAL_DELAY = 2.0  # seconds per login attempt, one at a time, while the box is under a spread-out guessing attack
 OPEN_PATHS = {"/api/login", "/manifest.webmanifest", "/sw.js"}  # needed before the PIN is known
 
@@ -42,6 +43,7 @@ class Guard:
         self._locked: dict[str, tuple[float, float]] = {}  # client address -> (until, last lock length)
         self._all_fails: list[float] = []
         self._slow = asyncio.Lock()
+        self._waiting = 0
 
     def token(self) -> str:
         return hmac.new(self._secret, self.pin.encode(), hashlib.sha256).hexdigest()
@@ -78,15 +80,21 @@ class Guard:
                 break
         now = time.monotonic()
         self._prune(now)
+        until, _ = self._locked.get(who, (0.0, 0.0))
+        if now < until:  # checked before queueing, so a locked address cannot fill the queue
+            return await self._json(send, 429, {"detail": f"Too many wrong PINs, wait {int(until - now) + 1} s"})
         if len(self._all_fails) >= GLOBAL_FAILS:
             # many addresses guessing at once: serialise and slow every attempt instead of refusing, so the right
             # PIN still gets in, while guessing drops to about 1,800 tries an hour however many addresses are used
-            async with self._slow:
-                await asyncio.sleep(GLOBAL_DELAY)
-                now = time.monotonic()
-        until, _ = self._locked.get(who, (0.0, 0.0))
-        if now < until:
-            return await self._json(send, 429, {"detail": f"Too many wrong PINs, wait {int(until - now) + 1} s"})
+            if self._waiting >= MAX_WAITING:
+                return await self._json(send, 429, {"detail": "Busy, try again in a moment"})
+            self._waiting += 1
+            try:
+                async with self._slow:
+                    await asyncio.sleep(GLOBAL_DELAY)
+            finally:
+                self._waiting -= 1
+            now = time.monotonic()
         try:
             pin = str(json.loads(body or b"{}").get("pin", ""))
         except (ValueError, AttributeError):

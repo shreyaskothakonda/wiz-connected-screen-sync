@@ -24,10 +24,10 @@ sudo usermod -aG video "$USER_NAME"
 echo "==> Capture devices found"
 v4l2-ctl --list-devices 2>/dev/null || echo "   (none yet: plug the HDMI-to-USB dongle in and re-run, or check with v4l2-ctl --list-devices)"
 
-echo "==> Access PIN (the WebUI is reachable from your whole network, so it asks for this once per browser)"
+echo "==> Access PIN, 8 digits (the WebUI is reachable from your whole network, so it asks for this once per browser)"
 ENV_FILE=/etc/wiz-screen-sync.env
 if ! sudo test -f "$ENV_FILE"; then
-  PIN="$(python3 -c 'import secrets; print(f"{secrets.randbelow(10**6):06d}")')"
+  PIN="$(python3 -c 'import secrets; print(f"{secrets.randbelow(10**8):08d}")')"
   echo "WIZSYNC_PIN=$PIN" | sudo tee "$ENV_FILE" >/dev/null
   sudo chmod 600 "$ENV_FILE"
   echo "   PIN: $PIN   (stored in $ENV_FILE; change it there and restart the service)"
