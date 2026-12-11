@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WiZ Screen Sync</title>
+<meta name="theme-color" content="#3b5bfd">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <style>
   :root {
     --bg: #f4f3f0; --card: #fff; --ink: #1b1b1f; --mute: #6b6b73; --line: #e2e0da;
@@ -78,6 +82,7 @@
       <div class="row" style="margin-top:10px">
         <button id="discover">Discover</button>
         <button id="addManual">Add manually</button>
+        <button id="checkBulbs" title="Ask every bulb if it is there; finds bulbs that moved to a new address">Check bulbs</button>
       </div>
       <div class="bulbs" id="found"></div>
 
@@ -116,9 +121,18 @@
     </section>
 
     <section>
-      <h2>Monitor</h2>
-      <select id="monitor"></select>
-      <img class="preview" id="preview" alt="Monitor preview">
+      <h2>Follow</h2>
+      <div class="seg" id="follow"><button data-v="screen">Screen</button><button data-v="music">Music</button></div>
+      <div id="screenBox">
+        <select id="monitor" style="margin-top:10px"></select>
+        <img class="preview" id="preview" alt="Monitor preview">
+      </div>
+      <div id="musicBox" hidden>
+        <label for="audio_device">Listen to</label>
+        <select id="audio_device"></select>
+        <p class="hint">Bass drives red, mids green, treble blue; loudness drives brightness. To follow the Mac's own
+          sound instead of a microphone, install the free BlackHole driver and pick it here (README has the steps).</p>
+      </div>
     </section>
 
     <section class="wide">
@@ -168,10 +182,17 @@ const $ = s => document.querySelector(s);
 let cfg = {};
 let running = false;
 
-const api = async (path, body) => {
+const api = async (path, body, retried = false) => {
   const r = await fetch(path, body === undefined ? {} : {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
   });
+  if (r.status === 401 && !retried) {  // LAN mode: this browser has not entered the PIN yet
+    const pin = prompt('Enter the PIN for this sync box (shown when it was installed)');
+    if (pin === null) throw new Error('PIN needed');
+    const ok = await fetch('/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({pin})});
+    if (!ok.ok) throw new Error((await ok.json().catch(() => ({}))).detail || 'Wrong PIN');
+    return api(path, body, true);
+  }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
   return r.json();
 };
@@ -183,6 +204,7 @@ function setStatus(text, cls = '') { const s = $('#status'); s.textContent = tex
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 const ZONES = [['full', 'Whole screen'], ['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Centre']];
 let lastStatus = {zones: {}};
+let health = {};  // bulb id -> true (answering) | false (silent) | null (not checked)
 function paintDots() { document.querySelectorAll('.dot').forEach(d => { const c = lastStatus.zones && lastStatus.zones[d.dataset.zone]; d.style.background = c ? `rgb(${c.join(',')})` : '#000'; }); }
 const typeName = t => t === 'tuya' ? 'Wipro / Tuya' : 'WiZ';
 
@@ -202,7 +224,8 @@ function renderBulbs() {
     const dot = el('span', {className: 'dot', title: 'Colour being sent'}); dot.dataset.zone = b.zone || 'full';
     list.append(el('div', {className: 'bulbItem'}, cb, dot,
       el('div', {className: 'meta'}, el('b', {textContent: b.name || b.ip}), el('span', {className: 'tag', textContent: typeName(b.type)}),
-        el('small', {textContent: b.ip + (b.type === 'tuya' && !b.has_key ? ' · local key missing' : '')})), zone, edit, del));
+        el('small', {textContent: b.ip + (b.type === 'tuya' && !b.has_key ? ' · local key missing' : '')
+          + (health[b.id] === false ? ' · not answering' : health[b.id] === true ? ' · OK' : '')})), zone, edit, del));
     paintDots();
   });
 }
@@ -238,11 +261,27 @@ $('#bulbForm').onsubmit = async e => {
   } catch (err) { setStatus(err.message, 'err'); }
 };
 
+function reportMoved(moved) {
+  if (moved && moved.length) setStatus('Found again at a new address: ' + moved.map(m => `${m.name} ${m.old} → ${m.new}`).join(', '));
+}
+$('#checkBulbs').onclick = async () => {
+  setStatus('Checking bulbs…');
+  try {
+    const r = await api('/api/bulbs/health', {});
+    health = r.bulbs;
+    setCfg(await api('/api/config'));
+    const silent = cfg.bulbs.filter(b => health[b.id] === false).map(b => b.name || b.ip);
+    if (r.moved.length) reportMoved(r.moved);
+    else setStatus(silent.length ? 'Not answering: ' + silent.join(', ') : 'All bulbs answered', silent.length ? 'err' : '');
+  } catch (e) { setStatus(e.message, 'err'); }
+};
+
 $('#discover').onclick = async () => {
   setStatus('Searching…');
   const out = $('#found'); out.replaceChildren();
   try {
     const found = await api('/api/bulbs/discover', {});
+    setCfg(await api('/api/config'));  // discovery also moves saved bulbs that changed address
     const known = new Set(cfg.bulbs.map(b => b.ip));
     const fresh = found.filter(b => !known.has(b.ip));
     if (!found.length) out.append(el('p', {className: 'hint', textContent: 'Nothing answered. Check wifi, or add a bulb manually.'}));
@@ -250,7 +289,7 @@ $('#discover').onclick = async () => {
     fresh.forEach(b => {
       const btn = el('button', {type: 'button', textContent: `Add ${typeName(b.type)} bulb · ${b.ip}`});
       btn.onclick = async () => {
-        if (b.type === 'wiz') { try { setCfg(await api('/api/bulbs/save', {type: 'wiz', ip: b.ip, name: 'WiZ bulb'})); btn.remove(); } catch (e) { setStatus(e.message, 'err'); } }
+        if (b.type === 'wiz') { try { setCfg(await api('/api/bulbs/save', {type: 'wiz', ip: b.ip, mac: b.mac, name: 'WiZ bulb'})); btn.remove(); } catch (e) { setStatus(e.message, 'err'); } }
         else openForm({type: 'tuya', ip: b.ip, dev_id: b.dev_id, version: b.version, name: 'Wipro bulb'});
       };
       out.append(btn);
@@ -272,11 +311,22 @@ document.querySelectorAll('[data-test]').forEach(b => b.onclick = async () => {
 
 // ---- monitors
 let previewTimer;
+let audioLoaded = false;
+async function loadAudio() {
+  if (audioLoaded) return;
+  const sel = $('#audio_device');
+  try {
+    const devs = await api('/api/audio/devices');
+    sel.replaceChildren(el('option', {value: '', textContent: 'Default input'}),
+      ...devs.map(d => el('option', {value: d.name, textContent: d.name, selected: d.name === cfg.audio_device})));
+    sel.onchange = () => save({audio_device: sel.value});
+    audioLoaded = true;
+  } catch (e) { setStatus(e.message, 'err'); }
+}
 async function loadMonitors() {
   const mons = await api('/api/monitors');
   const sel = $('#monitor');
   const label = cfg.source === 'camera' ? 'Input' : 'Monitor';  // camera mode: HDMI capture dongle / webcam
-  $('#monitor').closest('section, div').querySelector('h2').textContent = label;
   sel.innerHTML = mons.map(m => `<option value="${m.index}">${label} ${m.index} — ${m.width}×${m.height}</option>`).join('');
   if (!mons.length) setStatus(cfg.source === 'camera' ? 'No capture device found. Is the HDMI-to-USB dongle plugged in?' : 'No monitors found', 'err');
   if (!mons.some(m => m.index === cfg.monitor)) cfg.monitor = mons[0]?.index ?? 1;
@@ -301,7 +351,7 @@ function bindSeg(id) {
   el.querySelectorAll('button').forEach(b => b.onclick = () => { save({[id]: b.dataset.v}); syncSeg(id); syncVisibility(); });
 }
 function syncSeg(id) { $('#' + id).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === cfg[id])); }
-['mode', 'brightness_mode'].forEach(bindSeg);
+['mode', 'brightness_mode', 'follow'].forEach(bindSeg);
 
 const fmt = {smoothing: v => (+v).toFixed(2), saturation: v => (+v).toFixed(1) + '×', rate: v => v + '/s', lead: v => v + ' ms', brightness: v => v + '%', min_brightness: v => v + '%'};
 Object.keys(fmt).forEach(id => {
@@ -314,7 +364,7 @@ Object.keys(fmt).forEach(id => {
 });
 function syncControls() {
   Object.keys(fmt).forEach(id => { $('#' + id).value = cfg[id]; $('#' + id)._show(); });
-  ['mode', 'brightness_mode'].forEach(syncSeg);
+  ['mode', 'brightness_mode', 'follow'].forEach(syncSeg);
   $('#ignore_black_bars').checked = cfg.ignore_black_bars;
   $('#stop_action').value = cfg.stop_action;
   syncVisibility();
@@ -326,6 +376,9 @@ document.querySelectorAll('[data-preset]').forEach(b => b.onclick = async () => 
   catch (e) { setStatus(e.message, 'err'); }
 });
 function syncVisibility() {
+  const music = cfg.follow === 'music';
+  $('#screenBox').hidden = music; $('#musicBox').hidden = !music;
+  if (music) loadAudio();
   const fixed = cfg.brightness_mode === 'fixed';
   $('#brightness').hidden = $('#fixedLabel').hidden = !fixed;
   $('#min_brightness').hidden = $('#minLabel').hidden = fixed;
@@ -335,7 +388,10 @@ function syncVisibility() {
 $('#toggle').onclick = async () => {
   try {
     if (!running && !cfg.bulbs.some(b => b.enabled)) return setStatus('Add and tick at least one bulb first', 'err');
-    applyStatus(await api(running ? '/api/engine/stop' : '/api/engine/start', {}));
+    const wasRunning = running;
+    const st = await api(running ? '/api/engine/stop' : '/api/engine/start', {});
+    applyStatus(st);
+    if (!wasRunning && st.moved && st.moved.length) { setCfg(await api('/api/config')); reportMoved(st.moved); }
   } catch (e) { setStatus(e.message, 'err'); }
 };
 function applyStatus(s) {
@@ -359,6 +415,7 @@ function connectWS() {
   syncControls();
   $('#demoTag').hidden = !cfg.demo;
   connectWS();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   try { await loadMonitors(); } catch (e) { setStatus(e.message, 'err'); }
 })();
 </script>

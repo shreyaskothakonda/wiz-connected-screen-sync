@@ -37,6 +37,38 @@ async def discover(timeout: float = 2.0, broadcast: str = "255.255.255.255") -> 
     return list(proto.found.values())
 
 
+class _Reply(asyncio.DatagramProtocol):
+    def __init__(self):
+        self.result = asyncio.get_running_loop().create_future()
+
+    def datagram_received(self, data, addr):
+        try:
+            msg = json.loads(data)
+        except ValueError:
+            return
+        if not self.result.done():
+            self.result.set_result(msg.get("result") or {})
+
+
+async def probe(ip: str, timeout: float = 1.0, tries: int = 2) -> dict | None:
+    """Asks one WiZ bulb for its state; returns {"mac": ...} if it answered, else None."""
+    loop = asyncio.get_running_loop()
+    proto = _Reply()
+    transport, _ = await loop.create_datagram_endpoint(lambda: proto, remote_addr=(ip, PORT))
+    try:
+        payload = json.dumps({"method": "getPilot", "params": {}}).encode()
+        for _ in range(tries):
+            transport.sendto(payload)
+            try:
+                res = await asyncio.wait_for(asyncio.shield(proto.result), timeout / tries)
+                return {"mac": res.get("mac")}
+            except asyncio.TimeoutError:
+                continue
+        return None
+    finally:
+        transport.close()
+
+
 class Bulb:
     def __init__(self, ip: str):
         self.ip = ip

@@ -7,3 +7,4 @@ tinytuya
 pytest
 httpx
 opencv-python-headless
+sounddevice

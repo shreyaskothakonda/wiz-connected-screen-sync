@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from . import bulb
 from .capture import CameraCapturer, Capturer, DemoCapturer
 from .engine import PRESETS, Engine, Settings
+from .security import Guard
 
 STATIC = Path(__file__).parent / "static"
 DEMO = os.environ.get("WIZSYNC_DEMO") == "1"  # fake screen + fake bulbs, nothing is saved or sent
@@ -29,7 +30,12 @@ else:
     # WIZSYNC_SOURCE=camera reads a webcam pointed at the TV instead of grabbing the screen
     make_bulb = bulb.make_bulb
     capturer_factory = CameraCapturer if SOURCE == "camera" else Capturer
-engine = Engine(settings, make_bulb, capturer_factory)
+def _audio_factory(device):
+    from .audio import AudioSource
+    return AudioSource(device)
+
+
+engine = Engine(settings, make_bulb, capturer_factory, None if DEMO else _audio_factory)
 
 
 @asynccontextmanager
@@ -40,6 +46,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(Guard)
 
 
 @app.get("/")
@@ -49,6 +56,17 @@ def index():
 
 def public_config():
     return {**{k: v for k, v in asdict(settings).items() if k != "bulbs"}, "bulbs": settings.public_bulbs(), "demo": DEMO, "source": SOURCE}
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    # served from the root so it may control the whole app (needed to install it as an app)
+    return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/config")
@@ -83,7 +101,21 @@ async def preview(index: int):
 async def discover():
     if DEMO:
         return [{"type": "wiz", "ip": "192.168.1.23", "mac": "demo"}]
-    return await bulb.discover_all()
+    found = await bulb.discover_all()
+    if settings.refind(found):  # saved bulbs that changed address are moved, not added twice
+        settings.save()
+    return found
+
+
+@app.get("/api/audio/devices")
+def audio_devices():
+    if DEMO:
+        return [{"name": "Demo microphone"}]
+    try:
+        from .audio import devices
+        return devices()
+    except Exception as e:  # sounddevice / PortAudio missing
+        raise HTTPException(500, f"Audio input unavailable: {e}")
 
 
 @app.post("/api/bulbs/save")
@@ -168,8 +200,55 @@ async def test_bulb(data: dict):
     return {"results": results}
 
 
+async def _tuya_reachable(ip: str) -> bool:
+    try:
+        _, w = await asyncio.wait_for(asyncio.open_connection(ip, 6668), 1.5)
+        w.close()
+        return True
+    except (OSError, asyncio.TimeoutError):
+        return False
+
+
+async def check_bulbs() -> dict:
+    """Asks every saved bulb whether it is there. Bulbs that are silent are looked for again on the
+    network (WiZ by MAC, Wipro/Tuya by device ID) and moved to their new address."""
+    if DEMO:
+        return {"bulbs": {b["id"]: True for b in settings.bulbs}, "moved": []}
+    syncing = engine.status["running"]
+
+    async def one(b):
+        if b.get("type") == "tuya":
+            # a Tuya bulb takes one connection at a time and the sync loop holds it while running
+            return None if syncing else await _tuya_reachable(b["ip"])
+        r = await bulb.probe(b["ip"])
+        if r and settings.learn_mac(b["id"], r.get("mac")):
+            settings.save()
+        return r is not None
+
+    health = dict(zip([b["id"] for b in settings.bulbs], await asyncio.gather(*(one(b) for b in settings.bulbs))))
+    lost = [b for b in settings.bulbs if health[b["id"]] is False]
+    moved = []
+    if lost:
+        need_tuya = any(b.get("type") == "tuya" for b in lost)
+        found = await bulb.discover_all(tuya_seconds=7) if need_tuya else [{"type": "wiz", **f} for f in await bulb.discover()]
+        moved = settings.refind(found)
+        if moved:
+            settings.save()
+            for m in moved:
+                health[m["id"]] = True
+    return {"bulbs": health, "moved": moved}
+
+
+@app.post("/api/bulbs/health")
+async def bulbs_health():
+    return await check_bulbs()
+
+
 @app.post("/api/engine/start")
 async def start():
+    if not engine.status["running"]:
+        report = await check_bulbs()  # also moves bulbs whose address changed before syncing to them
+        engine.status["moved"] = report["moved"]
     try:
         await engine.start()
     except ValueError as e:

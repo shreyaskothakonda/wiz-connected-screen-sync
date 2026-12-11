@@ -21,6 +21,9 @@ Works with **Philips WiZ** bulbs (local UDP) and **Wipro / Tuya** colour bulbs (
 - **Brightness control.** Follow the screen (with a minimum floor) or hold a fixed level, plus a saturation boost.
 - **When I press Stop.** Leave the bulbs alone, set warm white, or turn them off.
 - **Discovery.** One button finds WiZ and Tuya bulbs on your network.
+- **Health check and re-find.** *Check bulbs* asks every bulb if it is there. When the router gives a bulb a new address, it is found again (WiZ by MAC address, Wipro/Tuya by device ID) and moved, instead of silently going dark. This also runs before every Start.
+- **Music mode.** *Follow: Music* drives the bulbs from sound instead of the screen: bass is red, mids green, treble blue, and loudness sets brightness. See [Music mode](#music-mode).
+- **Install as an app.** In Chrome or Edge, use *Install WiZ Screen Sync* in the address bar to give it its own window and Dock icon.
 - **Secrets stay local.** Tuya local keys live only in `config.json` (mode 600) and are never sent back to the browser.
 - **Demo mode.** `WIZSYNC_DEMO=1` runs the whole UI against a synthetic screen and fake bulbs, so you can try it with no hardware.
 
@@ -144,6 +147,14 @@ v4l2-ctl --list-devices                   # is the dongle seen?
 - Dolby Vision often fails through cheap splitters; HDR10 is the safe target.
 - A dongle with no signal shows a blue "No Signal" frame, so the bulb goes blue when the source sleeps. Set *When I press Stop* and stop the sync, or turn the source off last.
 
+## Music mode
+
+Pick *Follow: Music* and the input to listen to. A microphone works out of the box (macOS asks for microphone access the first time). To follow the Mac's own sound with no microphone:
+
+1. Install the free [BlackHole 2ch](https://existential.audio/blackhole/) driver (`brew install blackhole-2ch`).
+2. In *Audio MIDI Setup*, create a *Multi-Output Device* that ticks both your speakers and BlackHole 2ch, and choose it as the Mac's sound output.
+3. In WiZ Screen Sync, pick *BlackHole 2ch* under *Listen to*.
+
 ## Configuration & tests
 
 Settings persist in `config.json` (git-ignored, because it holds Tuya keys). See `config.example.json` for the shape. `WIZSYNC_CONFIG=/path/to/file.json` points the app at another file.
@@ -154,4 +165,6 @@ Settings persist in `config.json` (git-ignored, because it holds Tuya keys). See
 
 ## Security
 
-The server binds to `127.0.0.1` by default and has no authentication. `HOST=0.0.0.0 ./run.sh` (what the Pi service does) opens it to your LAN; anyone on the network can then start/stop the sync and read bulb IPs, so keep it off guest or public networks. Keep `config.json`, `tinytuya.json`, `devices.json` and `snapshot.json` private; they're in `.gitignore`.
+By default the server binds to `127.0.0.1` and only answers requests addressed to this computer, which blocks DNS-rebinding tricks from web pages. Requests that come from another website in your browser are refused.
+
+To use it from other devices (`HOST=0.0.0.0 ./run.sh`, which is what the Pi service does), also set `WIZSYNC_PIN=<digits>`. `run.sh` refuses to listen on the network without one. Each browser asks for the PIN once, and five wrong guesses lock logins for a minute. The Pi installer generates a 6-digit PIN, prints it, and keeps it in `/etc/wiz-screen-sync.env` (mode 600). Keep the box off guest or public networks anyway. Keep `config.json`, `tinytuya.json`, `devices.json` and `snapshot.json` private; they're in `.gitignore`.

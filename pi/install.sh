@@ -24,6 +24,17 @@ sudo usermod -aG video "$USER_NAME"
 echo "==> Capture devices found"
 v4l2-ctl --list-devices 2>/dev/null || echo "   (none yet: plug the HDMI-to-USB dongle in and re-run, or check with v4l2-ctl --list-devices)"
 
+echo "==> Access PIN (the WebUI is reachable from your whole network, so it asks for this once per browser)"
+ENV_FILE=/etc/wiz-screen-sync.env
+if ! sudo test -f "$ENV_FILE"; then
+  PIN="$(python3 -c 'import secrets; print(f"{secrets.randbelow(10**6):06d}")')"
+  echo "WIZSYNC_PIN=$PIN" | sudo tee "$ENV_FILE" >/dev/null
+  sudo chmod 600 "$ENV_FILE"
+  echo "   PIN: $PIN   (stored in $ENV_FILE; change it there and restart the service)"
+else
+  echo "   Keeping the PIN already in $ENV_FILE"
+fi
+
 echo "==> systemd service"
 sudo tee /etc/systemd/system/wiz-screen-sync.service >/dev/null <<UNIT
 [Unit]
@@ -39,6 +50,7 @@ WorkingDirectory=$REPO
 Environment=WIZSYNC_SOURCE=camera
 Environment=HOST=0.0.0.0
 Environment=PORT=$PORT
+EnvironmentFile=$ENV_FILE
 # Environment=WIZSYNC_CAMERA_SIZE=640x480
 # Environment=WIZSYNC_CAMERA_FOURCC=MJPG
 ExecStart=$REPO/run.sh

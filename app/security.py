@@ -1,0 +1,94 @@
+"""Who may talk to the server.
+
+Local mode (no WIZSYNC_PIN): only this machine. Requests must name a loopback Host, which also stops DNS
+rebinding, where a web page on another site points its own hostname at 127.0.0.1 to reach this server.
+
+LAN mode (WIZSYNC_PIN set, e.g. the Pi sync box): any device on the network, after entering the PIN once.
+The browser then holds an HttpOnly cookie derived from the PIN.
+
+In both modes, a browser request that carries an Origin header must come from this same server, so another
+site open in the same browser cannot drive the bulbs or read the config (CSRF, cross-site WebSocket).
+"""
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import time
+from http.cookies import SimpleCookie
+
+COOKIE = "wizsync_auth"
+LOOPBACK = {"localhost", "127.0.0.1", "[::1]", "::1"}
+MAX_FAILS, LOCK_SECONDS = 5, 60
+OPEN_PATHS = {"/api/login", "/manifest.webmanifest", "/sw.js"}  # needed before the PIN is known
+
+
+def _host_name(host: str) -> str:
+    host = host.strip().lower()
+    if host.startswith("["):
+        return host[: host.find("]") + 1]
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+class Guard:
+    def __init__(self, app, pin: str | None = None):
+        self.app = app
+        self.pin = (pin if pin is not None else os.environ.get("WIZSYNC_PIN", "")).strip()
+        self._secret = secrets.token_bytes(32)  # new every start: cookies end when the server restarts
+        self._fails: list[float] = []
+
+    def token(self) -> str:
+        return hmac.new(self._secret, self.pin.encode(), hashlib.sha256).hexdigest()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        host = headers.get("host", "")
+        if not self.pin and _host_name(host) not in LOOPBACK:
+            return await self._deny(scope, send, 403, "This server only answers on this computer (set WIZSYNC_PIN for LAN use)")
+        origin = headers.get("origin")
+        if origin and origin not in (f"http://{host}", f"https://{host}"):
+            return await self._deny(scope, send, 403, "Cross-site request refused")
+        path = scope.get("path", "")
+        if self.pin and path == "/api/login" and scope["type"] == "http":
+            return await self._login(receive, send)
+        if self.pin and path not in OPEN_PATHS and not path.startswith("/static/") and path != "/":
+            cookie = SimpleCookie(headers.get("cookie", ""))
+            got = cookie[COOKIE].value if COOKIE in cookie else ""
+            if not hmac.compare_digest(got, self.token()):
+                return await self._deny(scope, send, 401, "PIN required")
+        return await self.app(scope, receive, send)
+
+    async def _login(self, receive, send):
+        body = b""
+        while True:
+            msg = await receive()
+            body += msg.get("body", b"")
+            if not msg.get("more_body") or len(body) > 4096:
+                break
+        now = time.monotonic()
+        self._fails = [t for t in self._fails if now - t < LOCK_SECONDS]
+        if len(self._fails) >= MAX_FAILS:
+            return await self._json(send, 429, {"detail": "Too many wrong PINs, wait a minute"})
+        try:
+            pin = str(json.loads(body or b"{}").get("pin", ""))
+        except (ValueError, AttributeError):
+            pin = ""
+        if not hmac.compare_digest(pin.strip().encode(), self.pin.encode()):
+            self._fails.append(now)
+            return await self._json(send, 403, {"detail": "Wrong PIN"})
+        cookie = f"{COOKIE}={self.token()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"
+        return await self._json(send, 200, {"ok": True}, [(b"set-cookie", cookie.encode())])
+
+    async def _deny(self, scope, send, status, detail):
+        if scope["type"] == "websocket":
+            return await send({"type": "websocket.close", "code": 4000 + status})
+        return await self._json(send, status, {"detail": detail})
+
+    @staticmethod
+    async def _json(send, status, payload, extra=()):
+        body = json.dumps(payload).encode()
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()), *extra]})
+        await send({"type": "http.response.body", "body": body})

@@ -104,6 +104,9 @@ class CameraCapturer:
         return self._found
 
     def _frame(self, index: int) -> np.ndarray:
+        # only devices that monitors() found may be opened; the index comes from the HTTP request
+        if not any(m["index"] == index for m in self.monitors()):
+            raise ValueError(f"Camera {index} not found")
         cap = self._open(index - 1)
         if not cap.isOpened():
             self._drop(index - 1)
