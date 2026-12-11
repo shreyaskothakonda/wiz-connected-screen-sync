@@ -83,23 +83,25 @@ class TuyaProtocolTest {
         assertTrue(TuyaProtocol.colourDps(1, 2, 3, 10).contains("\"20\":true,\"21\":\"colour\""))
     }
 
+    // synthetic broadcasts (made with tinytuya, fake device), sealed with the public discovery key
     @Test fun `discovery broadcasts decode for 3_3 and 3_5 devices`() {
         val b35 = bytes(
-            "0000669900000000000000000013000000be6465666768696a6b6c6d6e6fb27b5974e1a0a218dfe642954933e510506a0c2124ad1c" +
-                "4dd53da681f69aad79450c02663f48839488637dc3e0d64410d73445ea5b68c3c6b552a2ac23aeeb5b32c863928a850b1a0ef39af0" +
-                "5655a92592e101e499469bc4aec5ea64cfff0046c38fa00ca73c7b868f457477a41461542f2ba641b1806c57d9141a9ef600b3dc96" +
-                "cf1049ae686990c456fe9cd43c2454e4eda6997295c76b5a87c143c2758c0f75b458519ec40b8e5dc7aa51f4c776a6ebb400009966",
+            "0000669900000000000000000013000000c2a2968ae32bc0e464c5680a19e3bb8e261e976b625e7c57376c0b9876357c0d2b96a25b" +
+                "0b997f5f4f0ed427e5d68cfa8901a1604d5cbfc655a02abd1d89cb7e01a6b38f9537044c830eced11df427e2e93bac8e659a9b0a64" +
+                "38fba5b342d5b3459da138a624b1d91960bfe0b446d962756b9aba5ac50e9d605cf931e512b4e7de7f362fa034a672ef933b0978ea" +
+                "0b029e78fdec03ee5cd0b1c7546df57d27764dcac8e99f7ee149910c98acda2fa1b036479f061ad4bf35895b71f1328c73aa1095fc" +
+                "00009966",
         )
         val f35 = TuyaDiscovery.parse(b35, "10.0.0.9")!!
-        assertEquals("d7e0c34d7842a95a84k4ra", f35.devId)
+        assertEquals("testdev0123456789abcd", f35.devId)
         assertEquals("10.0.0.9", f35.ip) // the packet's source wins over the address it claims
         assertEquals("3.5", f35.version)
 
         val b33 = bytes(
-            "000055aa0000000000000013000000bc000000002a9f8305368a6a303dfe78a9cb5fc15284eb776e316c0c04add652a73babe1bcb6" +
-                "09c93082463d94db9d8297ce071fd2b0707b4afa241afea97d0f7046d2aa9a5291ffb4f9c7b9f7d7136d540cb5be40390034ebf04" +
-                "0347da242f5d34e089e55f0cf6886870b5d295e1e55bf665d784753408694bb49531fa680a1a960590d5d579fbac4ab58a244715" +
-                "4863087c9d480bce8365ef81ef3c61ccaa33b9b5c1922e0bd1f2cbad705886d4ed8eed5ab9eb95ad6e52b0000aa55",
+            "000055aa0000000000000013000000bc000000002a9f8305368a6a303dfe78a9cb5fc152fc531a6d324479650ed410ea21f48c152d" +
+                "8e21a7ddfb484d486c682b24bbf2876da2874976a2a585942fc968daf1599d5291ffb4f9c7b9f7d7136d540cb5be40390034ebf040" +
+                "347da242f5d34e089e55f0cf6886870b5d295e1e55bf665d7847e2db6ab69f7ba257b00d0a7584911c35092a7d8ccf7de23e6541d3" +
+                "ab12ee1c5dbce8365ef81ef3c61ccaa33b9b5c1922e0bd1f2cbad705886d4ed8eed5ab9eb9f02ca7370000aa55",
         )
         assertEquals("3.3", TuyaDiscovery.parse(b33, null)!!.version)
         assertEquals(null, TuyaDiscovery.parse("hello".toByteArray(), null))
