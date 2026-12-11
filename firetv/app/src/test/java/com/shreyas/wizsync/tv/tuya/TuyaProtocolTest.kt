@@ -92,7 +92,7 @@ class TuyaProtocolTest {
         )
         val f35 = TuyaDiscovery.parse(b35, "10.0.0.9")!!
         assertEquals("d7e0c34d7842a95a84k4ra", f35.devId)
-        assertEquals("192.168.1.2", f35.ip)
+        assertEquals("10.0.0.9", f35.ip) // the packet's source wins over the address it claims
         assertEquals("3.5", f35.version)
 
         val b33 = bytes(

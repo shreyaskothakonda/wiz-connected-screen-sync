@@ -55,7 +55,8 @@ object TuyaDiscovery {
         return try {
             val o = JSONObject(json)
             val id = o.optString("gwId", "").ifEmpty { o.optString("id", "") }
-            val ip = o.optString("ip", "").ifEmpty { fromIp ?: "" }
+            // trust where the packet came from over what it claims; the JSON "ip" is only a fallback for tests
+            val ip = fromIp ?: o.optString("ip", "")
             if (id.isEmpty() || ip.isEmpty()) null else TuyaFound(ip, id, o.optString("version", "3.3").ifEmpty { "3.3" })
         } catch (e: Exception) {
             null

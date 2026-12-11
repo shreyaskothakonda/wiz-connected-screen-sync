@@ -150,7 +150,7 @@ class Settings(private val store: KeyValueStore) {
     fun upsertFromDiscovery(found: List<Discovered>) {
         val updated = bulbState.toMutableList()
         for (d in found) {
-            val idx = updated.indexOfFirst { it.mac.equals(d.mac, ignoreCase = true) }
+            val idx = updated.indexOfFirst { it.type == BulbType.WIZ && it.mac.equals(d.mac, ignoreCase = true) }
             if (idx >= 0) {
                 updated[idx] = updated[idx].copy(ip = d.ip)
             } else {
@@ -171,7 +171,9 @@ class Settings(private val store: KeyValueStore) {
         for (d in found) {
             val idx = updated.indexOfFirst { it.type == BulbType.TUYA && it.mac == d.devId }
             if (idx >= 0) {
-                updated[idx] = updated[idx].copy(ip = d.ip, tuyaVersion = d.version)
+                // an announcement can't change the protocol of a bulb that already has its key (no downgrades)
+                val cur = updated[idx]
+                updated[idx] = cur.copy(ip = d.ip, tuyaVersion = if (cur.tuyaKey.isEmpty()) d.version else cur.tuyaVersion)
             } else {
                 updated += Bulb(
                     d.devId, d.ip, "Wipro " + d.devId.takeLast(4).uppercase(), enabled = false,
