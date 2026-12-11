@@ -28,12 +28,12 @@ object Presets {
     )
     val MOVIE = Preset(
         id = "movie", label = "Movie", mode = Mode.AVERAGE, smoothing = 0.45f, saturation = 1.4f,
-        brightnessMode = BrightnessMode.FOLLOW, defaultBrightness = 15, leadMs = 80, rate = 20f,
+        brightnessMode = BrightnessMode.FOLLOW, defaultBrightness = 100, leadMs = 80, rate = 20f,
         ignoreBlackBars = true,
     )
     val GAMING = Preset(
         id = "gaming", label = "Gaming", mode = Mode.DOMINANT, smoothing = 0.05f, saturation = 1.8f,
-        brightnessMode = BrightnessMode.FOLLOW, defaultBrightness = 20, leadMs = 120, rate = 30f,
+        brightnessMode = BrightnessMode.FOLLOW, defaultBrightness = 100, leadMs = 120, rate = 30f,
         ignoreBlackBars = false,
     )
     val AMBIENT = Preset(
