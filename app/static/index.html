@@ -63,6 +63,16 @@
   #status { font-size: 13px; color: var(--mute); }
   #status.err { color: var(--danger); }
   #status.run { color: var(--ok); }
+  .mapWrap { margin-top: 12px; }
+  .screenMap { position: relative; width: 100%; background: #0b0e11; border: 2px solid var(--line); border-radius: 8px; overflow: hidden;
+    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: calc(100% / 3) calc(100% / 3); background-position: -1px -1px; touch-action: none; }
+  .zbox { position: absolute; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 6px; background: color-mix(in srgb, var(--accent) 22%, transparent);
+    padding: 4px 6px; font-size: 12px; cursor: grab; user-select: none; overflow: hidden; }
+  .zbox.drag { cursor: grabbing; opacity: .85; }
+  .zbox b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .zbox small { color: var(--mute); }
+  .zbox .sz { position: absolute; right: 4px; bottom: 4px; padding: 1px 6px; font-size: 11px; }
   .hint { font-size: 12px; color: var(--mute); margin-top: 8px; }
 </style>
 </head>
@@ -85,6 +95,11 @@
         <button id="checkBulbs" title="Ask every bulb if it is there; finds bulbs that moved to a new address">Check bulbs</button>
       </div>
       <div class="bulbs" id="found"></div>
+      <div class="mapWrap">
+        <small class="hint" id="mapLabel">Screen map</small>
+        <div class="screenMap" id="screenMap"></div>
+        <p class="hint">Drag each bulb to the part of the screen it should follow. The size button switches between a small spot, a quarter and the whole screen.</p>
+      </div>
 
       <form id="bulbForm" class="card2" hidden>
         <div class="row">
@@ -202,7 +217,6 @@ function setStatus(text, cls = '') { const s = $('#status'); s.textContent = tex
 
 // ---- bulbs
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
-const ZONES = [['full', 'Whole screen'], ['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Centre'], ['top_left', 'Top left'], ['top_right', 'Top right'], ['bottom_left', 'Bottom left'], ['bottom_right', 'Bottom right']];
 let lastStatus = {zones: {}};
 let health = {};  // bulb id -> true (answering) | false (silent) | null (not checked)
 function paintDots() { document.querySelectorAll('.dot').forEach(d => { const c = lastStatus.zones && lastStatus.zones[d.dataset.zone]; d.style.background = c ? `rgb(${c.join(',')})` : '#000'; }); }
@@ -218,15 +232,90 @@ function renderBulbs() {
     const edit = el('button', {type: 'button', textContent: 'Edit'}); edit.onclick = () => openForm(b);
     const del = el('button', {type: 'button', textContent: '✕', title: 'Remove'});
     del.onclick = async () => { if (confirm(`Remove ${b.name || b.ip}?`)) setCfg(await api('/api/bulbs/remove', {id: b.id})); };
-    const zone = el('select', {title: 'Which part of the screen this bulb follows'});
-    ZONES.forEach(([v, label]) => zone.append(el('option', {value: v, textContent: label, selected: (b.zone || 'full') === v})));
-    zone.onchange = async () => { try { setCfg(await api('/api/bulbs/zone', {id: b.id, zone: zone.value})); } catch (e) { setStatus(e.message, 'err'); } };
     const dot = el('span', {className: 'dot', title: 'Colour being sent'}); dot.dataset.zone = b.zone || 'full';
     list.append(el('div', {className: 'bulbItem'}, cb, dot,
       el('div', {className: 'meta'}, el('b', {textContent: b.name || b.ip}), el('span', {className: 'tag', textContent: typeName(b.type)}),
         el('small', {textContent: b.ip + (b.type === 'tuya' && !b.has_key ? ' · local key missing' : '')
-          + (health[b.id] === false ? ' · not answering' : health[b.id] === true ? ' · OK' : '')})), zone, edit, del));
+          + (health[b.id] === false ? ' · not answering' : health[b.id] === true ? ' · OK' : '')
+          + ' · ' + zoneLabel(zoneRect(b.zone))})), edit, del));
     paintDots();
+  });
+  renderMap();
+}
+
+// ---- screen map: each bulb is a box on a drawing of the screen at its real shape
+const ZONE_RECTS = {full: [0, 0, 1, 1], left: [0, 0, .5, 1], right: [.5, 0, 1, 1], top: [0, 0, 1, .5], bottom: [0, .5, 1, 1],
+  center: [.25, .25, .75, .75], top_left: [0, 0, .5, .5], top_right: [.5, 0, 1, .5], bottom_left: [0, .5, .5, 1], bottom_right: [.5, .5, 1, 1]};
+let screenSize = [16, 9];
+function zoneRect(z) {
+  if (ZONE_RECTS[z || 'full']) return ZONE_RECTS[z || 'full'];
+  const v = String(z).startsWith('rect:') ? z.slice(5).split(',').map(Number) : [];
+  return v.length === 4 && v.every(n => n >= 0 && n <= 1) ? v : ZONE_RECTS.full;
+}
+const snap = v => Math.round(v * 48) / 48;
+function rectId([x0, y0, x1, y1]) {
+  for (const [k, r] of Object.entries(ZONE_RECTS)) if (r.every((n, i) => Math.abs(n - [x0, y0, x1, y1][i]) < 1e-3)) return k;
+  return 'rect:' + [x0, y0, x1, y1].map(n => +n.toFixed(4)).join(',');
+}
+function zoneLabel([x0, y0, x1, y1]) {
+  if (x0 <= 0 && y0 <= 0 && x1 >= 1 && y1 >= 1) return 'Whole screen';
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const col = cx < .4 ? 'left' : cx > .6 ? 'right' : '', row = cy < .4 ? 'Top' : cy > .6 ? 'Bottom' : '';
+  return row && col ? `${row} ${col}` : row || (col ? col[0].toUpperCase() + col.slice(1) : 'Centre');
+}
+async function setZone(b, r) {
+  try { setCfg(await api('/api/bulbs/zone', {id: b.id, zone: rectId(r)})); } catch (e) { setStatus(e.message, 'err'); }
+}
+function renderMap() {
+  const map = $('#screenMap');
+  if (!map) return;
+  map.style.aspectRatio = `${screenSize[0]} / ${screenSize[1]}`;
+  $('#mapLabel').textContent = `Screen map · ${screenSize[0]} × ${screenSize[1]}`;
+  map.replaceChildren();
+  // smaller boxes on top so a whole-screen bulb never hides the others
+  const bulbs = cfg.bulbs.filter(b => b.enabled).sort((a, b) => {
+    const area = r => (r[2] - r[0]) * (r[3] - r[1]);
+    return area(zoneRect(b.zone)) - area(zoneRect(a.zone));
+  });
+  bulbs.forEach((b, i) => {
+    const r = zoneRect(b.zone);
+    const box = el('div', {className: 'zbox', title: 'Drag to move'}, el('b', {textContent: b.name || b.ip}), el('small', {textContent: zoneLabel(r)}));
+    const inset = (r[2] - r[0] >= 1 && r[3] - r[1] >= 1) ? 4 + 4 * i : 2;  // stacked whole-screen boxes stay visible
+    Object.assign(box.style, {left: `calc(${r[0] * 100}% + ${inset}px)`, top: `calc(${r[1] * 100}% + ${inset}px)`,
+      width: `calc(${(r[2] - r[0]) * 100}% - ${2 * inset}px)`, height: `calc(${(r[3] - r[1]) * 100}% - ${2 * inset}px)`});
+    const sz = el('button', {type: 'button', className: 'sz', textContent: 'Size', title: 'Small spot → quarter → whole screen'});
+    sz.onpointerdown = e => e.stopPropagation();
+    sz.onclick = () => {
+      const w = r[2] - r[0], full = w >= 1 && r[3] - r[1] >= 1;
+      const [nw, nh] = full ? [1 / 3, 1 / 3] : w < .4 ? [.5, .5] : [1, 1];
+      if (nw >= 1) return setZone(b, [0, 0, 1, 1]);
+      const cx = full ? .5 : (r[0] + r[2]) / 2, cy = full ? .5 : (r[1] + r[3]) / 2;
+      const x0 = snap(Math.min(1 - nw, Math.max(0, cx - nw / 2))), y0 = snap(Math.min(1 - nh, Math.max(0, cy - nh / 2)));
+      setZone(b, [x0, y0, snap(x0 + nw), snap(y0 + nh)]);
+    };
+    box.append(sz);
+    box.onpointerdown = e => {
+      if (r[2] - r[0] >= 1 && r[3] - r[1] >= 1) return;  // a whole-screen bulb has nowhere to move; use Size first
+      e.preventDefault();
+      box.setPointerCapture(e.pointerId);
+      box.classList.add('drag');
+      const mw = map.clientWidth, mh = map.clientHeight, sx = e.clientX, sy = e.clientY;
+      const w = r[2] - r[0], h = r[3] - r[1];
+      let next = r;
+      box.onpointermove = m => {
+        const x0 = snap(Math.min(1 - w, Math.max(0, r[0] + (m.clientX - sx) / mw)));
+        const y0 = snap(Math.min(1 - h, Math.max(0, r[1] + (m.clientY - sy) / mh)));
+        next = [x0, y0, snap(x0 + w), snap(y0 + h)];
+        box.style.left = `calc(${x0 * 100}% + 2px)`; box.style.top = `calc(${y0 * 100}% + 2px)`;
+        box.querySelector('small').textContent = zoneLabel(next);
+      };
+      box.onpointerup = () => {
+        box.onpointermove = box.onpointerup = null;
+        box.classList.remove('drag');
+        if (next !== r) setZone(b, next);
+      };
+    };
+    map.append(box);
   });
 }
 function setCfg(c) { cfg = c; renderBulbs(); }
@@ -330,6 +419,8 @@ async function loadMonitors() {
   if (!mons.length) setStatus(cfg.source === 'camera' ? 'No capture device found. Is the HDMI-to-USB dongle plugged in?' : 'No monitors found', 'err');
   if (!mons.some(m => m.index === cfg.monitor)) cfg.monitor = mons[0]?.index ?? 1;
   sel.value = cfg.monitor;
+  const m = mons.find(m => m.index === cfg.monitor);
+  if (m) { screenSize = [m.width, m.height]; renderMap(); }
   refreshPreview();
   clearInterval(previewTimer);
   previewTimer = setInterval(refreshPreview, 1500);
@@ -342,7 +433,7 @@ function refreshPreview(force = false) {
 $('#preview').onerror = () => setStatus(cfg.source === 'camera'
   ? 'Preview failed. Check the capture device and that the HDMI source is on.'
   : 'Preview failed. Grant Screen Recording permission to your terminal.', 'err');
-$('#monitor').onchange = e => { save({monitor: +e.target.value}); refreshPreview(); };
+$('#monitor').onchange = e => { save({monitor: +e.target.value}); refreshPreview(); loadMonitors().catch(() => {}); };
 
 // ---- controls
 function bindSeg(id) {

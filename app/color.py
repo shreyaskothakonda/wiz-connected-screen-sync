@@ -75,29 +75,51 @@ def crop_black_bars(img: np.ndarray, threshold: float = 14.0, min_keep: float = 
 
 
 ZONES = ("full", "left", "right", "top", "bottom", "center", "top_left", "top_right", "bottom_left", "bottom_right")
+# named zones as screen fractions (x0, y0, x1, y1); any other part of the screen is stored as "rect:x0,y0,x1,y1"
+ZONE_RECTS = {
+    "full": (0, 0, 1, 1), "left": (0, 0, .5, 1), "right": (.5, 0, 1, 1), "top": (0, 0, 1, .5), "bottom": (0, .5, 1, 1),
+    "center": (.25, .25, .75, .75), "top_left": (0, 0, .5, .5), "top_right": (.5, 0, 1, .5),
+    "bottom_left": (0, .5, .5, 1), "bottom_right": (.5, .5, 1, 1),
+}
+
+
+def zone_rect(zone: str):
+    """(x0, y0, x1, y1) in screen fractions for a zone id, or None if it is not a valid zone."""
+    if zone in ZONE_RECTS:
+        return ZONE_RECTS[zone]
+    if isinstance(zone, str) and zone.startswith("rect:"):
+        try:
+            x0, y0, x1, y1 = (min(1.0, max(0.0, float(v))) for v in zone[5:].split(","))
+        except ValueError:
+            return None
+        if x1 - x0 >= 0.05 and y1 - y0 >= 0.05:
+            return (x0, y0, x1, y1)
+    return None
+
+
+def valid_zone(zone) -> bool:
+    return zone_rect(zone) is not None
 
 
 def zone_crop(img: np.ndarray, zone: str) -> np.ndarray:
     h, w = img.shape[:2]
-    if zone == "left":
-        return img[:, : w // 2]
-    if zone == "right":
-        return img[:, w - w // 2:]
-    if zone == "top":
-        return img[: h // 2]
-    if zone == "bottom":
-        return img[h - h // 2:]
-    if zone == "top_left":
-        return img[: h // 2, : w // 2]
-    if zone == "top_right":
-        return img[: h // 2, w - w // 2:]
-    if zone == "bottom_left":
-        return img[h - h // 2:, : w // 2]
-    if zone == "bottom_right":
-        return img[h - h // 2:, w - w // 2:]
+    r = zone_rect(zone)
+    if r is None or r == (0, 0, 1, 1):
+        return img
+    if zone in ("left", "right", "top", "bottom", "top_left", "top_right", "bottom_left", "bottom_right"):
+        # halves split odd sizes the same way the old crops did: the far half takes the extra pixel
+        x0 = 0 if r[0] == 0 else w - w // 2
+        x1 = w // 2 if r[2] == .5 else w
+        y0 = 0 if r[1] == 0 else h - h // 2
+        y1 = h // 2 if r[3] == .5 else h
+        return img[y0:y1, x0:x1]
     if zone == "center":
         return img[h // 4: h - h // 4, w // 4: w - w // 4]
-    return img
+    x0, x1 = round(r[0] * w), round(r[2] * w)
+    y0, y1 = round(r[1] * h), round(r[3] * h)
+    if x1 <= x0 or y1 <= y0:
+        return img
+    return img[y0:y1, x0:x1]
 
 
 def boost_saturation(rgb, amount: float):

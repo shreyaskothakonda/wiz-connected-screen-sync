@@ -55,7 +55,6 @@
     <string name="menu_group">Group: %1$s</string>
     <string name="menu_no_group">none</string>
     <string name="menu_tuya_key">Enter local key</string>
-    <string name="zone_title">Which part of the screen?</string>
     <string name="group_title">Group</string>
     <string name="group_none">No group</string>
     <string name="group_new">New group…</string>
@@ -77,4 +76,8 @@
     <string name="from_preset">Preset (%1$s)</string>
     <string name="on">On</string>
     <string name="off">Off</string>
+    <string name="zone_map_title">Where should %1$s look?</string>
+    <string name="zone_map_hint">Move the box with the arrows. Size switches between a small spot, a quarter and the whole screen. While syncing, the bulb follows as you move.</string>
+    <string name="zone_map_done">Done</string>
+    <string name="zone_map_size">Size</string>
 </resources>

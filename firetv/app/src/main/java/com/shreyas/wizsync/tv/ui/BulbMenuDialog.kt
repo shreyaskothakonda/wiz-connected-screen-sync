@@ -88,16 +88,51 @@ class BulbMenuDialog(
         }
     }
 
+    /** The screen map: move the box with the D-pad, Size cycles small / quarter / whole. Live while syncing. */
     private fun chooseZone(bulb: Bulb) {
-        val zones = Zone.entries
-        AlertDialog.Builder(activity)
-            .setTitle(R.string.zone_title)
-            .setSingleChoiceItems(zones.map { it.label }.toTypedArray(), zones.indexOf(bulb.zone)) { d, which ->
-                settings.setZone(bulb.mac, zones[which])
+        val metrics = android.util.DisplayMetrics().also {
+            @Suppress("DEPRECATION") activity.windowManager.defaultDisplay.getRealMetrics(it)
+        }
+        val others = settings.bulbs.filter { it.mac != bulb.mac && it.enabled && !it.zone.isFull }.map { it.name to it.zone }
+        val original = bulb.zone
+        lateinit var dialog: AlertDialog
+        val map = ScreenMapView(
+            activity, maxOf(metrics.widthPixels, metrics.heightPixels), minOf(metrics.widthPixels, metrics.heightPixels),
+            bulb.name, others, original,
+            onMove = { settings.setZone(bulb.mac, it) }, // the bulb follows its new spot straight away while syncing
+            onSelect = { dialog.dismiss(); onChanged() },
+        )
+        val pad = (24 * activity.resources.displayMetrics.density).toInt()
+        val frame = android.widget.FrameLayout(activity).apply { setPadding(pad, pad / 2, pad, 0); addView(map) }
+        dialog = AlertDialog.Builder(activity)
+            .setTitle(activity.getString(R.string.zone_map_title, bulb.name))
+            .setMessage(R.string.zone_map_hint)
+            .setView(frame)
+            .setPositiveButton(R.string.zone_map_done) { _, _ -> onChanged() }
+            .setNeutralButton(R.string.zone_map_size, null)
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                settings.setZone(bulb.mac, original)
                 onChanged()
-                d.dismiss()
             }
-            .show()
+            .setOnCancelListener {
+                settings.setZone(bulb.mac, original)
+                onChanged()
+            }
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                val z = map.zone
+                val w = z.x1 - z.x0
+                map.zone = when {
+                    z.isFull -> z.resized(1f / 3, 1f / 3)
+                    w < 0.4f -> z.resized(0.5f, 0.5f)
+                    else -> Zone.FULL
+                }
+            }
+            map.requestFocus()
+        }
+        dialog.show()
+        dialog.window?.setLayout((metrics.widthPixels * 0.62f).toInt(), android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     private fun chooseGroup(bulb: Bulb) {

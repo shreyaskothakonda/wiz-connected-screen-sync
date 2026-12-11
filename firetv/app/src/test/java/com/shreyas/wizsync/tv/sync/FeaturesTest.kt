@@ -60,6 +60,19 @@ class FeaturesTest {
         assertEquals(f, ColorMath.zoneCrop(f, Zone.FULL))
     }
 
+    @Test fun `a spot picked on the screen map round-trips through its id and stays on screen`() {
+        val z = Zone.CENTER.resized(1f / 3, 1f / 3).moved(-1f / 12, -1f / 12)
+        assertEquals(z, Zone.byId(z.id))
+        assertTrue(z.id.startsWith("rect:"))
+        assertEquals(Zone.TOP_LEFT, Zone.TOP_RIGHT.moved(-2f, 0f))   // can't leave the screen
+        assertEquals("top_left", Zone.TOP_LEFT.id)                    // old names keep their old ids
+        assertEquals("Bottom right", Zone.byId("rect:0.6667,0.6667,1,1").label)
+        assertEquals("Centre", Zone.CENTER.resized(1f / 3, 1f / 3).label)
+        assertEquals(Zone.FULL, Zone.byId("rect:nonsense"))
+        val f = Frame(12, 12, IntArray(144) { it })
+        assertEquals(16, ColorMath.zoneCrop(f, Zone.byId("rect:0,0,0.3333,0.3333")).px.size)
+    }
+
     @Test fun `corner zones each follow their own quarter`() {
         val w = 8; val h = 4
         val px = IntArray(w * h) { i -> val x = i % w; val y = i / w; (if (y < h / 2) 0x100000 else 0x200000) + (if (x < w / 2) 1 else 2) }

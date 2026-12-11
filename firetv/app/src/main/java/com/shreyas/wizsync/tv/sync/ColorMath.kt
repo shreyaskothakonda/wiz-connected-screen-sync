@@ -1,5 +1,7 @@
 package com.shreyas.wizsync.tv.sync
 
+import kotlin.math.roundToInt
+
 /** An RGB colour as three floats in 0..255, in R, G, B order. */
 typealias Rgb = FloatArray
 
@@ -151,22 +153,15 @@ object ColorMath {
         return Frame(outW, outH, out)
     }
 
-    /** The part of [f] a bulb in [zone] follows: a half, a corner quarter, the centre, or the whole frame. */
+    /** The part of [f] a bulb in [zone] follows: any rectangle of it, or the whole frame. */
     fun zoneCrop(f: Frame, zone: Zone): Frame {
         val w = f.width
         val h = f.height
-        val (x0, y0, x1, y1) = when (zone) {
-            Zone.FULL -> return f
-            Zone.LEFT -> listOf(0, 0, w / 2, h)
-            Zone.RIGHT -> listOf(w - w / 2, 0, w, h)
-            Zone.TOP -> listOf(0, 0, w, h / 2)
-            Zone.BOTTOM -> listOf(0, h - h / 2, w, h)
-            Zone.CENTER -> listOf(w / 4, h / 4, w - w / 4, h - h / 4)
-            Zone.TOP_LEFT -> listOf(0, 0, w / 2, h / 2)
-            Zone.TOP_RIGHT -> listOf(w - w / 2, 0, w, h / 2)
-            Zone.BOTTOM_LEFT -> listOf(0, h - h / 2, w / 2, h)
-            Zone.BOTTOM_RIGHT -> listOf(w - w / 2, h - h / 2, w, h)
-        }
+        if (zone.isFull) return f
+        val x0 = (zone.x0 * w).roundToInt().coerceIn(0, w)
+        val y0 = (zone.y0 * h).roundToInt().coerceIn(0, h)
+        val x1 = (zone.x1 * w).roundToInt().coerceIn(x0, w)
+        val y1 = (zone.y1 * h).roundToInt().coerceIn(y0, h)
         val outW = x1 - x0
         val outH = y1 - y0
         if (outW <= 0 || outH <= 0) return f

@@ -1,28 +1,85 @@
 package com.shreyas.wizsync.tv.sync
 
-/** The part of the picture a bulb follows. Port of ZONES / zone_crop in app/color.py. */
-enum class Zone(val id: String, val label: String) {
-    FULL("full", "Whole screen"),
-    LEFT("left", "Left half"),
-    RIGHT("right", "Right half"),
-    TOP("top", "Top half"),
-    BOTTOM("bottom", "Bottom half"),
-    CENTER("center", "Centre"),
-    TOP_LEFT("top_left", "Top left"),
-    TOP_RIGHT("top_right", "Top right"),
-    BOTTOM_LEFT("bottom_left", "Bottom left"),
-    BOTTOM_RIGHT("bottom_right", "Bottom right"),
-    ;
+/**
+ * The part of the picture a bulb follows: a rectangle in screen fractions (0..1), left/top/right/bottom. Picked on
+ * the screen map; the named zones below are the old list entries and read old settings. Stored as an id string,
+ * the same format app/color.py reads ("full", "left", ... or "rect:x0,y0,x1,y1").
+ */
+data class Zone(val x0: Float, val y0: Float, val x1: Float, val y1: Float) {
+    val isFull: Boolean get() = x0 <= 0f && y0 <= 0f && x1 >= 1f && y1 >= 1f
 
-    /** Short form shown on a bulb tile; empty for the whole screen. Corners keep both words. */
-    val short: String get() = when {
-        this == FULL -> ""
-        id.contains('_') -> label
-        else -> label.substringBefore(' ')
+    val id: String get() = NAMED.entries.firstOrNull { it.value == this }?.key
+        ?: "rect:" + listOf(x0, y0, x1, y1).joinToString(",") { "%.4f".format(java.util.Locale.ROOT, it).trimEnd('0').trimEnd('.') }
+
+    /** Where on the screen, in words: "Whole screen", "Top left", "Centre", "Left half", ... */
+    val label: String get() {
+        if (isFull) return "Whole screen"
+        LABELS[id]?.let { return it }
+        val cx = (x0 + x1) / 2; val cy = (y0 + y1) / 2
+        val col = when { cx < 0.4f -> "left"; cx > 0.6f -> "right"; else -> "" }
+        val row = when { cy < 0.4f -> "Top"; cy > 0.6f -> "Bottom"; else -> "" }
+        return when {
+            row.isEmpty() && col.isEmpty() -> "Centre"
+            row.isEmpty() -> col.replaceFirstChar { it.uppercase() }
+            col.isEmpty() -> row
+            else -> "$row $col"
+        }
+    }
+
+    /** Short form shown on a bulb tile; empty for the whole screen. */
+    val short: String get() = if (isFull) "" else label.removeSuffix(" half")
+
+    /** The same size moved by (dx, dy), kept inside the screen. */
+    fun moved(dx: Float, dy: Float): Zone {
+        val w = x1 - x0; val h = y1 - y0
+        val nx = snap((x0 + dx).coerceIn(0f, 1f - w)); val ny = snap((y0 + dy).coerceIn(0f, 1f - h))
+        return Zone(nx, ny, snap(nx + w), snap(ny + h))
+    }
+
+    /** The same centre with a new size (fractions of the screen), kept inside the screen. */
+    fun resized(w: Float, h: Float): Zone {
+        if (w >= 1f && h >= 1f) return FULL
+        val cx = if (isFull) 0.5f else (x0 + x1) / 2; val cy = if (isFull) 0.5f else (y0 + y1) / 2
+        val nx = snap((cx - w / 2).coerceIn(0f, 1f - w)); val ny = snap((cy - h / 2).coerceIn(0f, 1f - h))
+        return Zone(nx, ny, snap(nx + w), snap(ny + h))
     }
 
     companion object {
-        fun byId(id: String?): Zone = entries.firstOrNull { it.id == id } ?: FULL
+        /** Positions land on a 1/48 grid so repeated moves don't drift. */
+        private fun snap(v: Float) = Math.round(v * 48f) / 48f
+
+        val FULL = Zone(0f, 0f, 1f, 1f)
+        val LEFT = Zone(0f, 0f, 0.5f, 1f)
+        val RIGHT = Zone(0.5f, 0f, 1f, 1f)
+        val TOP = Zone(0f, 0f, 1f, 0.5f)
+        val BOTTOM = Zone(0f, 0.5f, 1f, 1f)
+        val CENTER = Zone(0.25f, 0.25f, 0.75f, 0.75f)
+        val TOP_LEFT = Zone(0f, 0f, 0.5f, 0.5f)
+        val TOP_RIGHT = Zone(0.5f, 0f, 1f, 0.5f)
+        val BOTTOM_LEFT = Zone(0f, 0.5f, 0.5f, 1f)
+        val BOTTOM_RIGHT = Zone(0.5f, 0.5f, 1f, 1f)
+
+        private val NAMED = linkedMapOf(
+            "full" to FULL, "left" to LEFT, "right" to RIGHT, "top" to TOP, "bottom" to BOTTOM, "center" to CENTER,
+            "top_left" to TOP_LEFT, "top_right" to TOP_RIGHT, "bottom_left" to BOTTOM_LEFT, "bottom_right" to BOTTOM_RIGHT,
+        )
+        private val LABELS = mapOf(
+            "left" to "Left half", "right" to "Right half", "top" to "Top half", "bottom" to "Bottom half",
+            "center" to "Centre", "top_left" to "Top left", "top_right" to "Top right",
+            "bottom_left" to "Bottom left", "bottom_right" to "Bottom right",
+        )
+
+        fun byId(id: String?): Zone {
+            NAMED[id]?.let { return it }
+            if (id != null && id.startsWith("rect:")) {
+                val v = id.removePrefix("rect:").split(",").mapNotNull { it.trim().toFloatOrNull() }
+                if (v.size == 4) {
+                    val (a, b, c, d) = v.map { snap(it.coerceIn(0f, 1f)) }
+                    if (c - a >= 0.05f && d - b >= 0.05f) return Zone(a, b, c, d)
+                }
+            }
+            return FULL
+        }
     }
 }
 

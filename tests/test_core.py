@@ -193,6 +193,14 @@ def test_zone_crop_halves():
     assert color.zone_crop(img, "full").shape == img.shape
 
 
+def test_zone_crop_rect_from_screen_map():
+    img = solid((0, 0, 0), h=12, w=12)
+    img[:4, :4] = (255, 0, 0)
+    assert color.average_color(color.zone_crop(img, "rect:0,0,0.3333,0.3333")) == (255.0, 0.0, 0.0)
+    assert not color.valid_zone("rect:0,0,0.01,0.01") and not color.valid_zone("rect:x") and not color.valid_zone("nope")
+    assert color.valid_zone("rect:0.5,0.5,1,1")
+
+
 def test_zone_crop_corners():
     img = solid((0, 0, 0), h=10, w=20)
     img[:5, :10] = (255, 0, 0); img[:5, 10:] = (0, 255, 0)
