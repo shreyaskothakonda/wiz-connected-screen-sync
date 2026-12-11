@@ -22,7 +22,8 @@ COOKIE = "wizsync_auth"
 LOOPBACK = {"localhost", "127.0.0.1", "[::1]", "::1"}
 MAX_FAILS, LOCK_SECONDS = 5, 60  # per client address; each further lockout doubles, up to a day
 GLOBAL_FAILS, GLOBAL_WINDOW = 30, 600  # across all clients: past this, logins are slowed, never refused
-GLOBAL_DELAY = 2.0  # seconds per login attempt, one at a time, while the box is under a spread-out guessing attack
+GLOBAL_DELAY = 2.0
+MAX_WAIT = 30.0  # seconds per login attempt, one at a time, while the box is under a spread-out guessing attack
 OPEN_PATHS = {"/api/login", "/manifest.webmanifest", "/sw.js"}  # needed before the PIN is known
 
 
@@ -89,8 +90,14 @@ class Guard:
                 return await self._json(send, 429, {"detail": "One login at a time, please"})
             self._waiting.add(who)
             try:
-                async with self._slow:
+                try:  # bounded wait: a request never sits in the queue for more than MAX_WAIT seconds
+                    await asyncio.wait_for(self._slow.acquire(), MAX_WAIT)
+                except asyncio.TimeoutError:
+                    return await self._json(send, 429, {"detail": "Busy, try again in a moment"})
+                try:
                     await asyncio.sleep(GLOBAL_DELAY)
+                finally:
+                    self._slow.release()
             finally:
                 self._waiting.discard(who)
             now = time.monotonic()
