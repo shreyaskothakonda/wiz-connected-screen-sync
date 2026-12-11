@@ -9,6 +9,7 @@ The browser then holds an HttpOnly cookie derived from the PIN.
 In both modes, a browser request that carries an Origin header must come from this same server, so another
 site open in the same browser cannot drive the bulbs or read the config (CSRF, cross-site WebSocket).
 """
+import asyncio
 import hashlib
 import hmac
 import json
@@ -20,7 +21,8 @@ from http.cookies import SimpleCookie
 COOKIE = "wizsync_auth"
 LOOPBACK = {"localhost", "127.0.0.1", "[::1]", "::1"}
 MAX_FAILS, LOCK_SECONDS = 5, 60  # per client address; each further lockout doubles, up to a day
-GLOBAL_FAILS, GLOBAL_WINDOW = 30, 600  # across all clients: caps guessing spread over many addresses
+GLOBAL_FAILS, GLOBAL_WINDOW = 30, 600  # across all clients: past this, logins are slowed, never refused
+GLOBAL_DELAY = 2.0  # seconds per login attempt, one at a time, while the box is under a spread-out guessing attack
 OPEN_PATHS = {"/api/login", "/manifest.webmanifest", "/sw.js"}  # needed before the PIN is known
 
 
@@ -39,6 +41,7 @@ class Guard:
         self._fails: dict[str, list[float]] = {}   # client address -> recent wrong PINs
         self._locked: dict[str, tuple[float, float]] = {}  # client address -> (until, last lock length)
         self._all_fails: list[float] = []
+        self._slow = asyncio.Lock()
 
     def token(self) -> str:
         return hmac.new(self._secret, self.pin.encode(), hashlib.sha256).hexdigest()
@@ -76,7 +79,11 @@ class Guard:
         now = time.monotonic()
         self._prune(now)
         if len(self._all_fails) >= GLOBAL_FAILS:
-            return await self._json(send, 429, {"detail": "Too many wrong PINs on this box, try again in a few minutes"})
+            # many addresses guessing at once: serialise and slow every attempt instead of refusing, so the right
+            # PIN still gets in, while guessing drops to about 1,800 tries an hour however many addresses are used
+            async with self._slow:
+                await asyncio.sleep(GLOBAL_DELAY)
+                now = time.monotonic()
         until, _ = self._locked.get(who, (0.0, 0.0))
         if now < until:
             return await self._json(send, 429, {"detail": f"Too many wrong PINs, wait {int(until - now) + 1} s"})

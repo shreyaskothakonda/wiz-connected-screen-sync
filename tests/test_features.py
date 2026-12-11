@@ -112,10 +112,15 @@ def test_one_clients_lockout_does_not_block_another():
     assert b.post("/api/login", json={"pin": "482913"}).status_code == 200
 
 
-def test_guessing_from_many_addresses_hits_a_global_cap():
+def test_guessing_from_many_addresses_is_slowed_but_the_right_pin_still_works(monkeypatch):
+    import time
+    from app import security
+    monkeypatch.setattr(security, "GLOBAL_DELAY", 0.05)
     g = Guard(_ok_app, pin="482913")
-    codes = []
-    for n in range(40):
-        c = TestClient(g, base_url="http://wizsync.local", client=(f"10.0.1.{n}", 1))
-        codes.append(c.post("/api/login", json={"pin": "000000"}).status_code)
-    assert codes[:30] == [403] * 30 and set(codes[30:]) == {429}
+    for n in range(30):
+        TestClient(g, base_url="http://wizsync.local", client=(f"10.0.1.{n}", 1)).post("/api/login", json={"pin": "000000"})
+    late = TestClient(g, base_url="http://wizsync.local", client=("10.0.2.1", 1))
+    t = time.monotonic()
+    assert late.post("/api/login", json={"pin": "111111"}).status_code == 403
+    assert time.monotonic() - t >= 0.05  # slowed, not refused
+    assert late.post("/api/login", json={"pin": "482913"}).status_code == 200
