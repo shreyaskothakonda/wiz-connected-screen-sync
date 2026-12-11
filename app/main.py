@@ -101,10 +101,7 @@ async def preview(index: int):
 async def discover():
     if DEMO:
         return [{"type": "wiz", "ip": "192.168.1.23", "mac": "demo"}]
-    found = await bulb.discover_all()
-    if settings.refind(found):  # saved bulbs that changed address are moved, not added twice
-        settings.save()
-    return found
+    return await bulb.discover_all()
 
 
 @app.get("/api/audio/devices")
@@ -231,7 +228,15 @@ async def check_bulbs() -> dict:
     if lost:
         need_tuya = any(b.get("type") == "tuya" for b in lost)
         found = await bulb.discover_all(tuya_seconds=7) if need_tuya else [{"type": "wiz", **f} for f in await bulb.discover()]
-        moved = settings.refind(found)
+        moved = settings.refind(found, only={b["id"] for b in lost})
+        # a WiZ bulb must answer at its new address with the MAC we know before it is moved
+        for m in list(moved):
+            b = next(x for x in settings.bulbs if x["id"] == m["id"])
+            if b.get("type", "wiz") == "wiz":
+                r = await bulb.probe(m["new"])
+                if not r or settings.learn_mac(b["id"], r.get("mac")) or (r.get("mac") or "").lower().replace(":", "") != b.get("mac"):
+                    b["ip"] = m["old"]
+                    moved.remove(m)
         if moved:
             settings.save()
             for m in moved:

@@ -24,14 +24,15 @@ def test_refind_moves_wiz_by_mac_and_tuya_by_device_id_only():
     assert s.refind([{"type": "wiz", "ip": "192.168.1.6", "mac": "cc40855d5492"}]) == []
 
 
-def test_an_old_bulb_without_mac_is_matched_when_it_is_the_only_candidate():
+def test_refind_ignores_spoofed_duplicates_and_bulbs_that_still_answer():
     s = Settings()
-    s.upsert_bulb({"type": "wiz", "ip": "192.168.1.2"})
-    moved = s.refind([{"type": "wiz", "ip": "192.168.1.6", "mac": "cc40855d5492"}])
-    assert moved and s.bulbs[0]["ip"] == "192.168.1.6" and s.bulbs[0]["mac"] == "cc40855d5492"
-    s2 = Settings()
-    s2.upsert_bulb({"type": "wiz", "ip": "192.168.1.2"})
-    assert s2.refind([{"type": "wiz", "ip": "192.168.1.6", "mac": "a" * 12}, {"type": "wiz", "ip": "192.168.1.8", "mac": "b" * 12}]) == []
+    a = s.upsert_bulb({"type": "wiz", "ip": "192.168.1.2", "mac": "cc40855d5492"})
+    s.upsert_bulb({"type": "wiz", "ip": "192.168.1.3"})  # no MAC: never guessed at
+    assert s.refind([{"type": "wiz", "ip": "192.168.1.6", "mac": "cc40855d5492"},
+                     {"type": "wiz", "ip": "192.168.1.66", "mac": "cc40855d5492"}]) == []
+    assert s.refind([{"type": "wiz", "ip": "192.168.1.6", "mac": "cc40855d5492"}], only=set()) == []
+    assert s.refind([{"type": "wiz", "ip": "192.168.1.6", "mac": "cc40855d5492"}], only={a["id"]})
+    assert s.bulbs[1]["ip"] == "192.168.1.3"
 
 
 def test_mac_is_learned_and_kept_on_edit():
@@ -99,3 +100,13 @@ def test_lan_mode_needs_the_pin_and_locks_out_guessing():
     bad = client("482913", "http://wizsync.local:8000")
     codes = [bad.post("/api/login", json={"pin": str(i)}).status_code for i in range(7)]
     assert codes[-1] == 429
+
+
+def test_one_clients_lockout_does_not_block_another():
+    g = Guard(_ok_app, pin="482913")
+    a = TestClient(g, base_url="http://wizsync.local", client=("10.0.0.5", 1))
+    b = TestClient(g, base_url="http://wizsync.local", client=("10.0.0.6", 1))
+    for i in range(6):
+        a.post("/api/login", json={"pin": str(i)})
+    assert a.post("/api/login", json={"pin": "482913"}).status_code == 429
+    assert b.post("/api/login", json={"pin": "482913"}).status_code == 200

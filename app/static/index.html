@@ -281,7 +281,6 @@ $('#discover').onclick = async () => {
   const out = $('#found'); out.replaceChildren();
   try {
     const found = await api('/api/bulbs/discover', {});
-    setCfg(await api('/api/config'));  // discovery also moves saved bulbs that changed address
     const known = new Set(cfg.bulbs.map(b => b.ip));
     const fresh = found.filter(b => !known.has(b.ip));
     if (!found.length) out.append(el('p', {className: 'hint', textContent: 'Nothing answered. Check wifi, or add a bulb manually.'}));

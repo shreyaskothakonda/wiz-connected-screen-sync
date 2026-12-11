@@ -19,7 +19,7 @@ from http.cookies import SimpleCookie
 
 COOKIE = "wizsync_auth"
 LOOPBACK = {"localhost", "127.0.0.1", "[::1]", "::1"}
-MAX_FAILS, LOCK_SECONDS = 5, 60
+MAX_FAILS, LOCK_SECONDS = 5, 60  # per client address; each further lockout doubles, up to a day
 OPEN_PATHS = {"/api/login", "/manifest.webmanifest", "/sw.js"}  # needed before the PIN is known
 
 
@@ -35,7 +35,8 @@ class Guard:
         self.app = app
         self.pin = (pin if pin is not None else os.environ.get("WIZSYNC_PIN", "")).strip()
         self._secret = secrets.token_bytes(32)  # new every start: cookies end when the server restarts
-        self._fails: list[float] = []
+        self._fails: dict[str, list[float]] = {}   # client address -> recent wrong PINs
+        self._locked: dict[str, tuple[float, float]] = {}  # client address -> (until, last lock length)
 
     def token(self) -> str:
         return hmac.new(self._secret, self.pin.encode(), hashlib.sha256).hexdigest()
@@ -52,7 +53,7 @@ class Guard:
             return await self._deny(scope, send, 403, "Cross-site request refused")
         path = scope.get("path", "")
         if self.pin and path == "/api/login" and scope["type"] == "http":
-            return await self._login(receive, send)
+            return await self._login(scope, receive, send)
         if self.pin and path not in OPEN_PATHS and not path.startswith("/static/") and path != "/":
             cookie = SimpleCookie(headers.get("cookie", ""))
             got = cookie[COOKIE].value if COOKIE in cookie else ""
@@ -60,7 +61,8 @@ class Guard:
                 return await self._deny(scope, send, 401, "PIN required")
         return await self.app(scope, receive, send)
 
-    async def _login(self, receive, send):
+    async def _login(self, scope, receive, send):
+        who = (scope.get("client") or ("?",))[0]
         body = b""
         while True:
             msg = await receive()
@@ -68,16 +70,24 @@ class Guard:
             if not msg.get("more_body") or len(body) > 4096:
                 break
         now = time.monotonic()
-        self._fails = [t for t in self._fails if now - t < LOCK_SECONDS]
-        if len(self._fails) >= MAX_FAILS:
-            return await self._json(send, 429, {"detail": "Too many wrong PINs, wait a minute"})
+        until, _ = self._locked.get(who, (0.0, 0.0))
+        if now < until:
+            return await self._json(send, 429, {"detail": f"Too many wrong PINs, wait {int(until - now) + 1} s"})
         try:
             pin = str(json.loads(body or b"{}").get("pin", ""))
         except (ValueError, AttributeError):
             pin = ""
         if not hmac.compare_digest(pin.strip().encode(), self.pin.encode()):
-            self._fails.append(now)
+            fails = [t for t in self._fails.get(who, []) if now - t < LOCK_SECONDS] + [now]
+            self._fails[who] = fails
+            if len(fails) >= MAX_FAILS:
+                last = self._locked.get(who, (0.0, 0.0))[1]
+                length = min(86400.0, last * 2 if last else float(LOCK_SECONDS))
+                self._locked[who] = (now + length, length)
+                self._fails[who] = []
             return await self._json(send, 403, {"detail": "Wrong PIN"})
+        self._fails.pop(who, None)
+        self._locked.pop(who, None)
         cookie = f"{COOKIE}={self.token()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"
         return await self._json(send, 200, {"ok": True}, [(b"set-cookie", cookie.encode())])
 

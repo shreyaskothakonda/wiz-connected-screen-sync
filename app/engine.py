@@ -16,9 +16,9 @@ WARM_WHITE = (255, 214, 170, 80)  # r, g, b, dimming used by the "warm white" st
 
 PRESETS = {
     "movie": {"mode": "average", "smoothing": 0.45, "saturation": 1.4, "brightness_mode": "follow",
-              "min_brightness": 15, "lead": 80, "rate": 20.0, "ignore_black_bars": True},
+              "min_brightness": 100, "lead": 80, "rate": 20.0, "ignore_black_bars": True},
     "gaming": {"mode": "dominant", "smoothing": 0.05, "saturation": 1.8, "brightness_mode": "follow",
-               "min_brightness": 20, "lead": 120, "rate": 30.0, "ignore_black_bars": False},
+               "min_brightness": 100, "lead": 120, "rate": 30.0, "ignore_black_bars": False},
     "ambient": {"mode": "average", "smoothing": 0.85, "saturation": 1.2, "brightness_mode": "fixed",
                 "brightness": 60, "lead": 0, "rate": 10.0, "ignore_black_bars": True},
     "party": {"mode": "saturated", "smoothing": 0.0, "saturation": 2.5, "brightness_mode": "fixed",
@@ -42,7 +42,7 @@ class Settings:
     saturation: float = 1.3        # 1 = unchanged
     brightness_mode: str = "follow"  # follow | fixed
     brightness: int = 100          # fixed level, 10..100
-    min_brightness: int = 10       # floor when following, 10..100
+    min_brightness: int = 100      # floor when following, 10..100
     lead: int = 100                # ms of latency compensation (predicts colour ahead), 0..300
     rate: float = 30.0             # updates per second, 1..30
     ignore_black_bars: bool = True  # trim letterbox bars before extracting colour
@@ -117,31 +117,22 @@ class Settings:
                 return True
         return False
 
-    def refind(self, found: list[dict]) -> list[dict]:
+    def refind(self, found: list[dict], only: set | None = None) -> list[dict]:
         """Moves saved bulbs to the address they now answer on: WiZ by MAC, Tuya by device ID.
         Each source only moves bulbs of its own type. Returns [{id, name, old, new}] for what moved."""
-        by_mac = {_norm_mac(f.get("mac")): f["ip"] for f in found if f.get("type", "wiz") == "wiz" and _norm_mac(f.get("mac"))}
-        by_dev = {f.get("dev_id"): f["ip"] for f in found if f.get("type") == "tuya" and f.get("dev_id")}
-        # Bulbs saved before MACs were remembered: if exactly one such WiZ bulb is missing and discovery found
-        # exactly one WiZ bulb nobody has claimed, that must be it.
-        known_macs = {b.get("mac") for b in self.bulbs}
-        known_ips = {b["ip"] for b in self.bulbs}
-        unclaimed = [f for f in found if f.get("type", "wiz") == "wiz" and f["ip"] not in known_ips
-                     and _norm_mac(f.get("mac")) not in known_macs]
-        found_ips = {f["ip"] for f in found}
-        orphans = [b for b in self.bulbs if b.get("type", "wiz") == "wiz" and not b.get("mac") and b["ip"] not in found_ips]
-        guess = {}
-        if len(orphans) == 1 and len(unclaimed) == 1:
-            guess[orphans[0]["id"]] = unclaimed[0]
+        def unique(pairs):  # an identity claimed from two addresses is someone spoofing: trust neither
+            seen, dup = {}, set()
+            for k, ip in pairs:
+                if k in seen and seen[k] != ip:
+                    dup.add(k)
+                seen[k] = ip
+            return {k: ip for k, ip in seen.items() if k not in dup}
+        by_mac = unique((_norm_mac(f.get("mac")), f["ip"]) for f in found if f.get("type", "wiz") == "wiz" and _norm_mac(f.get("mac")))
+        by_dev = unique((f.get("dev_id"), f["ip"]) for f in found if f.get("type") == "tuya" and f.get("dev_id"))
         moved = []
         for b in self.bulbs:
-            if b["id"] in guess:
-                g = guess[b["id"]]
-                if _norm_mac(g.get("mac")):
-                    b["mac"] = _norm_mac(g.get("mac"))
-                moved.append({"id": b["id"], "name": b.get("name") or b["ip"], "old": b["ip"], "new": g["ip"]})
-                b["ip"] = g["ip"]
-                continue
+            if only is not None and b["id"] not in only:
+                continue  # a bulb that still answers where it is never moves
             new = by_mac.get(b.get("mac")) if b.get("type", "wiz") == "wiz" else by_dev.get(b.get("dev_id"))
             if new and new != b["ip"]:
                 moved.append({"id": b["id"], "name": b.get("name") or b["ip"], "old": b["ip"], "new": new})
