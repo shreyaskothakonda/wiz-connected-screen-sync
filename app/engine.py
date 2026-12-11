@@ -16,14 +16,19 @@ WARM_WHITE = (255, 214, 170, 80)  # r, g, b, dimming used by the "warm white" st
 
 PRESETS = {
     "movie": {"mode": "average", "smoothing": 0.45, "saturation": 1.4, "brightness_mode": "follow",
-              "min_brightness": 15, "lead": 80, "rate": 20.0, "ignore_black_bars": True},
+              "min_brightness": 100, "lead": 80, "rate": 20.0, "ignore_black_bars": True},
     "gaming": {"mode": "dominant", "smoothing": 0.05, "saturation": 1.8, "brightness_mode": "follow",
-               "min_brightness": 20, "lead": 120, "rate": 30.0, "ignore_black_bars": False},
+               "min_brightness": 100, "lead": 120, "rate": 30.0, "ignore_black_bars": False},
     "ambient": {"mode": "average", "smoothing": 0.85, "saturation": 1.2, "brightness_mode": "fixed",
                 "brightness": 60, "lead": 0, "rate": 10.0, "ignore_black_bars": True},
     "party": {"mode": "saturated", "smoothing": 0.0, "saturation": 2.5, "brightness_mode": "fixed",
               "brightness": 100, "lead": 120, "rate": 30.0, "ignore_black_bars": False},
 }
+
+
+def _norm_mac(mac) -> str | None:
+    m = "".join(c for c in str(mac or "").lower() if c in "0123456789abcdef")
+    return m if len(m) == 12 else None
 
 
 @dataclass
@@ -37,11 +42,13 @@ class Settings:
     saturation: float = 1.3        # 1 = unchanged
     brightness_mode: str = "follow"  # follow | fixed
     brightness: int = 100          # fixed level, 10..100
-    min_brightness: int = 10       # floor when following, 10..100
+    min_brightness: int = 100      # floor when following, 10..100
     lead: int = 100                # ms of latency compensation (predicts colour ahead), 0..300
     rate: float = 30.0             # updates per second, 1..30
     ignore_black_bars: bool = True  # trim letterbox bars before extracting colour
     stop_action: str = "leave"     # leave | warm | off  (what the bulbs do when sync stops)
+    follow: str = "screen"         # screen | music  (what the colours come from)
+    audio_device: str = ""         # input device name for music mode; "" = system default
 
     def update(self, data: dict):
         for k, v in data.items():
@@ -58,6 +65,9 @@ class Settings:
             self.brightness_mode = "follow"
         if self.stop_action not in ("leave", "warm", "off"):
             self.stop_action = "leave"
+        if self.follow not in ("screen", "music"):
+            self.follow = "screen"
+        self.audio_device = self.audio_device[:200]
 
     def apply_preset(self, name: str):
         if name not in PRESETS:
@@ -84,9 +94,14 @@ class Settings:
             raise ValueError("Unknown screen zone")
         bulb = {"id": old["id"] if old else uuid.uuid4().hex[:8], "type": t, "ip": ip, "zone": zone,
                 "name": str(data.get("name", "")).strip(), "enabled": bool(data.get("enabled", True))}
+        mac = _norm_mac(data.get("mac") or (old or {}).get("mac"))
+        if t == "wiz" and mac:
+            bulb["mac"] = mac  # lets the bulb be found again when the router hands it a new address
         if t == "tuya":
             dev_id = str(data.get("dev_id", "")).strip()
-            key = str(data.get("key", "")).strip() or (old or {}).get("key", "")
+            # keep the saved key only for the same device: a new device ID must come with its own key
+            same = old and old.get("dev_id") == dev_id
+            key = str(data.get("key", "")).strip() or (old.get("key", "") if same else "")
             if not dev_id or not key:
                 raise ValueError("Tuya/Wipro bulbs need a device ID and local key")
             bulb.update(dev_id=dev_id, key=key, version=str(data.get("version") or "3.5"))
@@ -95,6 +110,36 @@ class Settings:
         else:
             self.bulbs.append(bulb)
         return bulb
+
+    def learn_mac(self, bulb_id: str, mac: str | None) -> bool:
+        mac = _norm_mac(mac)
+        for b in self.bulbs:
+            if b["id"] == bulb_id and mac and b.get("mac") != mac:
+                b["mac"] = mac
+                return True
+        return False
+
+    def refind(self, found: list[dict], only: set | None = None) -> list[dict]:
+        """Moves saved bulbs to the address they now answer on: WiZ by MAC, Tuya by device ID.
+        Each source only moves bulbs of its own type. Returns [{id, name, old, new}] for what moved."""
+        def unique(pairs):  # an identity claimed from two addresses is someone spoofing: trust neither
+            seen, dup = {}, set()
+            for k, ip in pairs:
+                if k in seen and seen[k] != ip:
+                    dup.add(k)
+                seen[k] = ip
+            return {k: ip for k, ip in seen.items() if k not in dup}
+        by_mac = unique((_norm_mac(f.get("mac")), f["ip"]) for f in found if f.get("type", "wiz") == "wiz" and _norm_mac(f.get("mac")))
+        by_dev = unique((f.get("dev_id"), f["ip"]) for f in found if f.get("type") == "tuya" and f.get("dev_id"))
+        moved = []
+        for b in self.bulbs:
+            if only is not None and b["id"] not in only:
+                continue  # a bulb that still answers where it is never moves
+            new = by_mac.get(b.get("mac")) if b.get("type", "wiz") == "wiz" else by_dev.get(b.get("dev_id"))
+            if new and new != b["ip"]:
+                moved.append({"id": b["id"], "name": b.get("name") or b["ip"], "old": b["ip"], "new": new})
+                b["ip"] = new
+        return moved
 
     def remove_bulb(self, bulb_id: str):
         self.bulbs = [b for b in self.bulbs if b["id"] != bulb_id]
@@ -170,8 +215,9 @@ class _Pipeline:
 
 
 class Engine:
-    def __init__(self, settings: Settings, bulb_factory, capturer_factory):
+    def __init__(self, settings: Settings, bulb_factory, capturer_factory, audio_factory=None):
         self.settings = settings
+        self._audio_factory = audio_factory
         self._bulb_factory = bulb_factory
         self._capturer_factory = capturer_factory
         self._executor = ThreadPoolExecutor(max_workers=1)  # capture state lives in one thread
@@ -255,12 +301,27 @@ class Engine:
         pipes = {zone: _Pipeline() for zone, _ in bulbs}
         first_zone = next(iter(pipes))
         self.status.update(running=True, error=None, zones={})
+        audio = None
+        if s.follow == "music":
+            if self._audio_factory is None:
+                raise RuntimeError("Music mode is not available here")
+            try:
+                audio = await asyncio.get_running_loop().run_in_executor(None, self._audio_factory, s.audio_device)
+            except Exception as e:  # no input device, or the OS refused microphone access
+                for _, b in bulbs:
+                    b.close()
+                self.status.update(running=False, error=f"Could not listen to audio: {e}")
+                self._publish()
+                return
         frames, fps_t = 0, time.monotonic()
         try:
             while True:
                 tick = time.monotonic()
                 try:
-                    img = await self._run_cap(lambda c, i: c.grab(i), s.monitor)
+                    if audio is not None:
+                        img = audio.frame()
+                    else:
+                        img = await self._run_cap(lambda c, i: c.grab(i), s.monitor)
                     if s.ignore_black_bars:
                         img = color.crop_black_bars(img)
                     for zone, pipe in pipes.items():
@@ -292,6 +353,8 @@ class Engine:
         finally:
             for _, b in bulbs:
                 b.close()
+            if audio is not None:
+                audio.close()
 
     def close(self):
         if self._capturer:

@@ -1,8 +1,8 @@
-"""Multi-monitor screen capture via mss."""
+"""Frame sources: the local screen (mss), a camera / HDMI capture dongle (OpenCV), or a demo scene."""
 import io
+import os
 import time
 
-import mss
 import numpy as np
 from PIL import Image
 
@@ -13,6 +13,7 @@ class Capturer:
     """mss handles are thread-bound on some platforms, so create one per use thread."""
 
     def __init__(self):
+        import mss  # imported lazily: needs a display, which a headless Pi in camera mode has none of
         self._sct = mss.mss()
 
     def monitors(self) -> list[dict]:
@@ -43,6 +44,94 @@ class Capturer:
 
     def close(self):
         self._sct.close()
+
+
+class CameraCapturer:
+    """Reads frames from a V4L2 / AVFoundation camera (WIZSYNC_SOURCE=camera).
+
+    Same interface as Capturer, with each working camera listed as a "monitor". The camera can be a
+    webcam pointed at the TV or, for the Raspberry Pi sync box, an HDMI-to-USB capture dongle fed by
+    an HDMI splitter: either way it only ever sees pixels, so protected streaming apps work too.
+
+    Tuning (environment):
+      WIZSYNC_CAMERA_SIZE    "WxH" requested from the device (default 640x480; plenty for colour)
+      WIZSYNC_CAMERA_FOURCC  pixel format, default MJPG (the only format cheap dongles stream at
+                             30 fps over USB 2); set to YUYV to skip JPEG decoding on a webcam
+      WIZSYNC_CAMERA_PROBE   how many /dev/videoN nodes to try (default 8)
+    """
+
+    def __init__(self):
+        import cv2  # imported lazily: only needed in camera mode
+        self._cv2 = cv2
+        self._caps: dict[int, "cv2.VideoCapture"] = {}
+        self._found: list[dict] | None = None
+        w, _, h = os.environ.get("WIZSYNC_CAMERA_SIZE", "640x480").lower().partition("x")
+        self._size = (int(w or 640), int(h or 480))
+        self._fourcc = os.environ.get("WIZSYNC_CAMERA_FOURCC", "MJPG").upper()[:4]
+        self._probe = int(os.environ.get("WIZSYNC_CAMERA_PROBE", "8"))
+
+    def _open(self, device: int):
+        cap = self._caps.get(device)
+        if cap is None:
+            cap = self._cv2.VideoCapture(device)
+            if cap.isOpened():
+                # order matters on V4L2: pixel format first, then size, or the driver keeps its default
+                cap.set(self._cv2.CAP_PROP_FOURCC, self._cv2.VideoWriter_fourcc(*self._fourcc))
+                cap.set(self._cv2.CAP_PROP_FRAME_WIDTH, self._size[0])
+                cap.set(self._cv2.CAP_PROP_FRAME_HEIGHT, self._size[1])
+                cap.set(self._cv2.CAP_PROP_BUFFERSIZE, 1)  # always the newest frame, keeps latency down
+            self._caps[device] = cap
+        return cap
+
+    def _drop(self, device: int):
+        cap = self._caps.pop(device, None)
+        if cap is not None:
+            cap.release()
+
+    def monitors(self) -> list[dict]:
+        if self._found is None:
+            self._found = []
+            for dev in range(self._probe):
+                cap = self._open(dev)
+                # capture dongles expose a second, metadata-only node that opens fine but never
+                # yields a frame, so a node only counts once it has actually delivered one
+                ok = cap.isOpened() and cap.read()[0]
+                if ok:
+                    self._found.append({"index": dev + 1, "width": int(cap.get(self._cv2.CAP_PROP_FRAME_WIDTH)),
+                                        "height": int(cap.get(self._cv2.CAP_PROP_FRAME_HEIGHT)), "left": 0, "top": 0})
+                else:
+                    self._drop(dev)
+        return self._found
+
+    def _frame(self, index: int) -> np.ndarray:
+        # only devices that monitors() found may be opened; the index comes from the HTTP request
+        if not any(m["index"] == index for m in self.monitors()):
+            raise ValueError(f"Camera {index} not found")
+        cap = self._open(index - 1)
+        if not cap.isOpened():
+            self._drop(index - 1)
+            raise ValueError(f"Camera {index} not found")
+        ok, bgr = cap.read()
+        if not ok:
+            self._drop(index - 1)  # unplugged or stalled: reopen on the next grab instead of staying wedged
+            raise ValueError(f"Camera {index} returned no frame")
+        return self._cv2.cvtColor(bgr, self._cv2.COLOR_BGR2RGB)
+
+    def grab(self, index: int) -> np.ndarray:
+        return np.asarray(Image.fromarray(self._frame(index)).resize(SAMPLE_SIZE, Image.BILINEAR))
+
+    def preview_jpeg(self, index: int, width: int = 480) -> bytes:
+        img = Image.fromarray(self._frame(index))
+        img.thumbnail((width, width))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=70)
+        return buf.getvalue()
+
+    def close(self):
+        for cap in self._caps.values():
+            cap.release()
+        self._caps.clear()
+        self._found = None
 
 
 class DemoCapturer:
