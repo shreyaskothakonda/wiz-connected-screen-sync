@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import bulb
 from .capture import CameraCapturer, Capturer, DemoCapturer
-from .engine import PRESETS, Engine, Settings
+from .engine import PRESETS, Engine, Settings, _norm_mac
 from .security import Guard
 
 STATIC = Path(__file__).parent / "static"
@@ -234,7 +234,7 @@ async def check_bulbs() -> dict:
             b = next(x for x in settings.bulbs if x["id"] == m["id"])
             if b.get("type", "wiz") == "wiz":
                 r = await bulb.probe(m["new"])
-                if not r or settings.learn_mac(b["id"], r.get("mac")) or (r.get("mac") or "").lower().replace(":", "") != b.get("mac"):
+                if not r or not b.get("mac") or _norm_mac(r.get("mac")) != b["mac"]:  # compare only, never relearn here
                     b["ip"] = m["old"]
                     moved.remove(m)
         if moved:

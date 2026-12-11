@@ -110,3 +110,12 @@ def test_one_clients_lockout_does_not_block_another():
         a.post("/api/login", json={"pin": str(i)})
     assert a.post("/api/login", json={"pin": "482913"}).status_code == 429
     assert b.post("/api/login", json={"pin": "482913"}).status_code == 200
+
+
+def test_guessing_from_many_addresses_hits_a_global_cap():
+    g = Guard(_ok_app, pin="482913")
+    codes = []
+    for n in range(40):
+        c = TestClient(g, base_url="http://wizsync.local", client=(f"10.0.1.{n}", 1))
+        codes.append(c.post("/api/login", json={"pin": "000000"}).status_code)
+    assert codes[:30] == [403] * 30 and set(codes[30:]) == {429}

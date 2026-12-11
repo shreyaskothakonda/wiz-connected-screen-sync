@@ -20,6 +20,7 @@ from http.cookies import SimpleCookie
 COOKIE = "wizsync_auth"
 LOOPBACK = {"localhost", "127.0.0.1", "[::1]", "::1"}
 MAX_FAILS, LOCK_SECONDS = 5, 60  # per client address; each further lockout doubles, up to a day
+GLOBAL_FAILS, GLOBAL_WINDOW = 30, 600  # across all clients: caps guessing spread over many addresses
 OPEN_PATHS = {"/api/login", "/manifest.webmanifest", "/sw.js"}  # needed before the PIN is known
 
 
@@ -37,6 +38,7 @@ class Guard:
         self._secret = secrets.token_bytes(32)  # new every start: cookies end when the server restarts
         self._fails: dict[str, list[float]] = {}   # client address -> recent wrong PINs
         self._locked: dict[str, tuple[float, float]] = {}  # client address -> (until, last lock length)
+        self._all_fails: list[float] = []
 
     def token(self) -> str:
         return hmac.new(self._secret, self.pin.encode(), hashlib.sha256).hexdigest()
@@ -63,6 +65,8 @@ class Guard:
 
     async def _login(self, scope, receive, send):
         who = (scope.get("client") or ("?",))[0]
+        if ":" in who:  # IPv6: one device can hold a whole /64, so count the prefix
+            who = ":".join(who.split(":")[:4])
         body = b""
         while True:
             msg = await receive()
@@ -70,6 +74,9 @@ class Guard:
             if not msg.get("more_body") or len(body) > 4096:
                 break
         now = time.monotonic()
+        self._prune(now)
+        if len(self._all_fails) >= GLOBAL_FAILS:
+            return await self._json(send, 429, {"detail": "Too many wrong PINs on this box, try again in a few minutes"})
         until, _ = self._locked.get(who, (0.0, 0.0))
         if now < until:
             return await self._json(send, 429, {"detail": f"Too many wrong PINs, wait {int(until - now) + 1} s"})
@@ -78,6 +85,7 @@ class Guard:
         except (ValueError, AttributeError):
             pin = ""
         if not hmac.compare_digest(pin.strip().encode(), self.pin.encode()):
+            self._all_fails.append(now)
             fails = [t for t in self._fails.get(who, []) if now - t < LOCK_SECONDS] + [now]
             self._fails[who] = fails
             if len(fails) >= MAX_FAILS:
@@ -90,6 +98,12 @@ class Guard:
         self._locked.pop(who, None)
         cookie = f"{COOKIE}={self.token()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"
         return await self._json(send, 200, {"ok": True}, [(b"set-cookie", cookie.encode())])
+
+    def _prune(self, now: float):
+        self._all_fails = [t for t in self._all_fails if now - t < GLOBAL_WINDOW]
+        self._fails = {k: v for k, v in self._fails.items() if v and now - v[-1] < LOCK_SECONDS}
+        # a lock is forgotten a day after it ends, so the doubling resets for well-behaved clients
+        self._locked = {k: v for k, v in self._locked.items() if now < v[0] + 86400}
 
     async def _deny(self, scope, send, status, detail):
         if scope["type"] == "websocket":
