@@ -83,6 +83,12 @@ class TuyaProtocolTest {
         assertTrue(TuyaProtocol.colourDps(1, 2, 3, 10).contains("\"20\":true,\"21\":\"colour\""))
     }
 
+    @Test fun `discovery request is a 6699 frame carrying the app's address`() {
+        val req = TuyaDiscovery.request("192.168.0.20")
+        assertEquals("{\"from\":\"app\",\"ip\":\"192.168.0.20\"}", TuyaProtocol.decodeBroadcast(req))
+        assertEquals(null, TuyaDiscovery.parse(req, "192.168.0.20")) // our own echo is not a device
+    }
+
     // synthetic broadcasts (made with tinytuya, fake device), sealed with the public discovery key
     @Test fun `discovery broadcasts decode for 3_3 and 3_5 devices`() {
         val b35 = bytes(
