@@ -16,12 +16,14 @@
     <application
         android:name=".App"
         android:allowBackup="false"
-        android:icon="@drawable/ic_bulb"
+        android:icon="@drawable/ic_launcher"
         android:banner="@drawable/banner"
         android:label="@string/store_name"
         android:theme="@style/Theme.WizSync">
         <activity
             android:name=".ui.MainActivity"
+            android:banner="@drawable/banner"
+            android:icon="@drawable/ic_launcher"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>

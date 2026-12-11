@@ -18,13 +18,15 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.shreyas.wizsync.tv"
+        // Not "com.shreyas.wizsync.tv": Fire OS 7 cached a placeholder tile for that id from an early build with a
+        // vector icon, and the cache survives uninstall. A fresh id shows the real icon.
+        applicationId = "com.shreyas.wizsync.firetv"
         minSdk = 25
         // Amazon Appstore: new submissions must target API 34 or higher (docs/appstore-checklist.md, section 1).
         // The owner's Fire OS 7 Stick is API 28, so targetSdk-gated behaviour changes do not apply there.
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     signingConfigs {
