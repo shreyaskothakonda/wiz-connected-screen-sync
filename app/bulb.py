@@ -69,6 +69,9 @@ async def probe(ip: str, timeout: float = 1.0, tries: int = 2) -> dict | None:
         transport.close()
 
 
+# lowest dimming WiZ takes for white light; the documented range is 10-100 but current firmware accepts lower
+WIZ_MIN_WHITE_DIMMING = 1
+
 class Bulb:
     def __init__(self, ip: str):
         self.ip = ip
@@ -90,6 +93,13 @@ class Bulb:
         await self._send("setPilot", {
             "state": True, "r": int(r), "g": int(g), "b": int(b),
             "dimming": max(10, min(100, int(dimming))),
+        })
+
+    async def set_white(self, kelvin: int, dimming: int):
+        """Real white from the bulb's white LEDs; WiZ takes 2200-6500 K."""
+        await self._send("setPilot", {
+            "state": True, "temp": max(2200, min(6500, int(kelvin))),
+            "dimming": max(WIZ_MIN_WHITE_DIMMING, min(100, int(dimming))),
         })
 
     async def turn_on(self):
@@ -152,6 +162,10 @@ class TuyaBulb:
             _, r, g, b, dim = cmd
             k = max(10, min(100, dim)) / 100  # brightness is the V of the HSV colour on Tuya bulbs
             res = d.set_colour(r * k, g * k, b * k, nowait=not verify)
+        elif kind == "white":
+            _, kelvin, dim = cmd
+            warmth = (max(2700, min(6500, kelvin)) - 2700) / 38  # Tuya white: 0% = 2700 K .. 100% = 6500 K
+            res = d.set_white_percentage(brightness=max(1, min(100, dim)), colourtemp=warmth, nowait=not verify)
         elif kind == "on":
             res = d.turn_on(nowait=not verify)
         else:
@@ -187,6 +201,9 @@ class TuyaBulb:
     async def set_rgb(self, r, g, b, dimming):
         self._post(("rgb", r, g, b, int(dimming)))
 
+    async def set_white(self, kelvin, dimming):
+        self._post(("white", int(kelvin), int(dimming)))
+
     async def turn_on(self):
         self._post(("on",))
 
@@ -212,6 +229,9 @@ class DemoBulb:
         self.cfg, self.error = cfg, None
 
     async def set_rgb(self, r, g, b, dimming):
+        pass
+
+    async def set_white(self, kelvin, dimming):
         pass
 
     async def turn_on(self):

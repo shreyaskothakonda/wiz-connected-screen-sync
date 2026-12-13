@@ -19,6 +19,7 @@ Works with **Philips WiZ** bulbs (local UDP) and **Wipro / Tuya** colour bulbs (
 - **Presets.** One click for *Movie*, *Gaming*, *Ambient* and *Party*.
 - **Low latency.** Up to 30 updates/s, rate-independent smoothing, and **latency compensation** that predicts where the colour is heading to cancel the bulb's own response time.
 - **Brightness control.** Follow the screen (with a minimum floor) or hold a fixed level, plus a saturation boost.
+- **Real white for whites and greys.** Near-neutral colours switch the bulbs to their white LEDs (2700 to 6500 K, following the screen's tint) instead of mixing RGB, which looks purple. Whites, greys and blacks dim with the screen (black goes down to 1%, close to off) even when the minimum floor is 100%; the floor still applies to colours.
 - **When I press Stop.** Leave the bulbs alone, set warm white, or turn them off.
 - **Discovery.** One button finds WiZ and Tuya bulbs on your network.
 - **Health check and re-find.** *Check bulbs* asks every bulb if it is there. When the router gives a bulb a new address, it is found again (WiZ by MAC address, Wipro/Tuya by device ID) and moved, instead of silently going dark. This also runs before every Start.

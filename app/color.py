@@ -143,3 +143,32 @@ def brightness_of(rgb) -> float:
 
 def distance(a, b) -> float:
     return max(abs(x - y) for x, y in zip(a, b))
+
+
+# -- whites and greys
+# Bulbs make "white" from their RGB LEDs as a cold, purple-tinted mix, so near-neutral colours are sent as real
+# white light (the bulb's white LEDs at a colour temperature) instead. Thresholds are on the colour *before* the
+# saturation boost, with a gap between entering and leaving white so a borderline scene doesn't flicker.
+WHITE_ENTER_SAT, WHITE_EXIT_SAT = 0.12, 0.18          # (max - min) / max
+WHITE_ENTER_CHROMA, WHITE_EXIT_CHROMA = 14.0, 20.0     # max - min, catches dim tinted greys
+NEUTRAL_KELVIN, MIN_KELVIN, MAX_KELVIN = 4000, 2700, 6500
+BLACK_DIMMING = 1  # whites dim down to this on black: as close to off as the bulbs go while staying on
+
+
+def is_whiteish(rgb, boost: float = 1.0, was_white: bool = False) -> bool:
+    """True for whites, greys and blacks. [boost] is the saturation boost already applied to [rgb]."""
+    mx, mn = max(rgb), min(rgb)
+    chroma = (mx - mn) / max(boost, 1e-6)
+    sat = chroma / mx if mx > 0 else 0.0
+    if was_white:
+        return sat <= WHITE_EXIT_SAT or chroma <= WHITE_EXIT_CHROMA
+    return sat < WHITE_ENTER_SAT or chroma < WHITE_ENTER_CHROMA
+
+
+def white_kelvin(rgb) -> int:
+    """Colour temperature for a near-neutral colour: neutral greys get 4000 K, bluish ones cooler, reddish ones warmer."""
+    mx = max(rgb)
+    if mx <= 0:
+        return NEUTRAL_KELVIN
+    tint = (rgb[2] - rgb[0]) / mx  # roughly -0.2..0.2 for colours that pass is_whiteish
+    return int(round(max(MIN_KELVIN, min(MAX_KELVIN, NEUTRAL_KELVIN + tint * 8000)) / 50) * 50)

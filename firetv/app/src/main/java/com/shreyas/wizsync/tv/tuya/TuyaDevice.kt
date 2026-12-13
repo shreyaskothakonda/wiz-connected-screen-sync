@@ -23,6 +23,7 @@ class TuyaDevice(
 ) {
     private sealed class Cmd {
         data class Colour(val r: Int, val g: Int, val b: Int, val dimming: Int) : Cmd()
+        data class White(val kelvin: Int, val dimming: Int) : Cmd()
         data class Power(val on: Boolean) : Cmd()
     }
 
@@ -46,6 +47,8 @@ class TuyaDevice(
     private val worker = Thread(::run, "tuya-$devId").apply { isDaemon = true; start() }
 
     fun colour(r: Int, g: Int, b: Int, dimming: Int) = post(Cmd.Colour(r, g, b, dimming))
+
+    fun white(kelvin: Int, dimming: Int) = post(Cmd.White(kelvin, dimming))
 
     fun power(on: Boolean) = post(Cmd.Power(on))
 
@@ -88,6 +91,7 @@ class TuyaDevice(
                 ensureConnected()
                 val dps = when (cmd) {
                     is Cmd.Colour -> TuyaProtocol.colourDps(cmd.r, cmd.g, cmd.b, cmd.dimming)
+                    is Cmd.White -> TuyaProtocol.whiteDps(cmd.kelvin, cmd.dimming)
                     is Cmd.Power -> TuyaProtocol.powerDps(cmd.on)
                 }
                 val (code, body) = TuyaProtocol.controlCommand(version, devId, dps, System.currentTimeMillis() / 1000)

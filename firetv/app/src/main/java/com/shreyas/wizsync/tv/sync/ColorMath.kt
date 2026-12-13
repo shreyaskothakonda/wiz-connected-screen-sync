@@ -220,6 +220,38 @@ object ColorMath {
         return FloatArray(3) { prev[it] * factor + new[it] * (1f - factor) }
     }
 
+    // Whites and greys. Bulbs make "white" from their RGB LEDs as a cold, purple-tinted mix, so near-neutral colours
+    // go out as real white light at a colour temperature. Thresholds apply to the colour before the saturation boost,
+    // with a gap between entering and leaving white so a borderline scene doesn't flicker. Mirrors app/color.py.
+    const val WHITE_ENTER_SAT = 0.12f
+    const val WHITE_EXIT_SAT = 0.18f
+    const val WHITE_ENTER_CHROMA = 14f
+    const val WHITE_EXIT_CHROMA = 20f
+    const val NEUTRAL_KELVIN = 4000
+    const val MIN_KELVIN = 2700
+    const val MAX_KELVIN = 6500
+
+    /** Whites dim down to this on black: as close to off as the bulbs go while staying on. */
+    const val BLACK_DIMMING = 1
+
+    /** True for whites, greys and blacks. [boost] is the saturation boost already applied to [c]. */
+    fun isWhiteish(c: Rgb, boost: Float = 1f, wasWhite: Boolean = false): Boolean {
+        val mx = maxOf(c[0], c[1], c[2])
+        val chroma = (mx - minOf(c[0], c[1], c[2])) / maxOf(boost, 1e-6f)
+        val sat = if (mx > 0f) chroma / mx else 0f
+        return if (wasWhite) sat <= WHITE_EXIT_SAT || chroma <= WHITE_EXIT_CHROMA
+        else sat < WHITE_ENTER_SAT || chroma < WHITE_ENTER_CHROMA
+    }
+
+    /** Colour temperature for a near-neutral colour: neutral greys 4000 K, bluish ones cooler, reddish ones warmer. */
+    fun whiteKelvin(c: Rgb): Int {
+        val mx = maxOf(c[0], c[1], c[2])
+        if (mx <= 0f) return NEUTRAL_KELVIN
+        val tint = (c[2] - c[0]) / mx
+        val k = (NEUTRAL_KELVIN + tint * 8000f).coerceIn(MIN_KELVIN.toFloat(), MAX_KELVIN.toFloat())
+        return (k / 50f).roundToInt() * 50
+    }
+
     /** Peak channel as a fraction, 0..1. */
     fun brightnessOf(c: Rgb): Float = maxOf(c[0], c[1], c[2]) / 255f
 
