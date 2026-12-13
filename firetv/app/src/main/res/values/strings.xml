@@ -20,7 +20,7 @@
     <string name="consent_note">Fire OS asks for screen-capture permission when you start (tick Don\'t show again to skip it next time).</string>
 
     <string name="preset_desc_instant">Average colour, no smoothing, 30 updates a second</string>
-    <string name="preset_desc_movie">Smoothed average colour, follows brightness</string>
+    <string name="preset_desc_movie">Follows the mood of the scene, fades on cuts</string>
     <string name="preset_desc_gaming">Dominant colour, fast</string>
     <string name="preset_desc_ambient">Slow, steady average colour at a fixed level</string>
     <string name="preset_desc_party">Most saturated colour, maximum punch</string>

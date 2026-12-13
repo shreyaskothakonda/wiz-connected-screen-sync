@@ -20,6 +20,10 @@ data class Preset(
     val ignoreBlackBars: Boolean,
 )
 
+/**
+ * Movie runs the scene-vibe tracker (Vibe.kt): it follows the scene's palette over a few seconds and fades on cuts,
+ * so it differs from the desktop app's Movie preset, which still averages each frame.
+ */
 object Presets {
     val INSTANT = Preset(
         id = "instant", label = "Instant", mode = Mode.AVERAGE, smoothing = 0f, saturation = 1.3f,
@@ -27,8 +31,8 @@ object Presets {
         ignoreBlackBars = true,
     )
     val MOVIE = Preset(
-        id = "movie", label = "Movie", mode = Mode.AVERAGE, smoothing = 0.45f, saturation = 1.4f,
-        brightnessMode = BrightnessMode.FOLLOW, defaultBrightness = 100, leadMs = 80, rate = 20f,
+        id = "movie", label = "Movie", mode = Mode.VIBE, smoothing = 0.45f, saturation = 1.4f,
+        brightnessMode = BrightnessMode.FOLLOW, defaultBrightness = 100, leadMs = 0, rate = 20f,
         ignoreBlackBars = true,
     )
     val GAMING = Preset(

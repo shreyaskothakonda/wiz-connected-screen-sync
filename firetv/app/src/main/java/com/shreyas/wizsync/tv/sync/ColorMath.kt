@@ -263,10 +263,14 @@ object ColorMath {
     )
 }
 
-/** The four extraction strategies, each mapping a frame to one colour. */
+/**
+ * The extraction strategies, each mapping a frame to one colour. VIBE is the scene-memory tracker in Vibe.kt; Pipeline
+ * runs it directly, and its [extract] (the plain average) is only a single-frame fallback.
+ */
 enum class Mode(val extract: (Frame) -> Rgb) {
     AVERAGE({ ColorMath.average(it) }),
     DOMINANT({ ColorMath.dominant(it) }),
     BRIGHTEST({ ColorMath.brightest(it) }),
     SATURATED({ ColorMath.saturated(it) }),
+    VIBE({ ColorMath.average(it) }),
 }

@@ -28,6 +28,7 @@ class Pipeline(val clock: () -> Long = System::nanoTime) {
     private var prevTime = 0L
     private var lastSent: BulbCommand? = null
     private var white = false
+    private val vibe by lazy { VibeTracker(clock) }
 
     /**
      * Returns the command to send, or null when the dead-band says the bulbs are already close enough.
@@ -36,6 +37,7 @@ class Pipeline(val clock: () -> Long = System::nanoTime) {
      */
     fun step(frame: Frame, preset: Preset, brightness: Int, cropBars: Boolean = preset.ignoreBlackBars): BulbCommand? {
         val source = if (cropBars) ColorMath.cropBlackBars(frame) else frame
+        if (preset.mode == Mode.VIBE) return deadBand(vibe.step(source, preset, brightness))
         val raw = ColorMath.boostSaturation(preset.mode.extract(source), preset.saturation)
         val s = ColorMath.smooth(smoothed, raw, preset.smoothing.pow(10f / preset.rate))
         smoothed = s
@@ -83,6 +85,11 @@ class Pipeline(val clock: () -> Long = System::nanoTime) {
             kelvin = kelvin,
         )
 
+        return deadBand(cmd)
+    }
+
+    /** Null when [cmd] is close enough to what was last sent that the bulbs needn't change. */
+    private fun deadBand(cmd: BulbCommand): BulbCommand? {
         val last = lastSent
         if (last != null &&
             ColorMath.distance(

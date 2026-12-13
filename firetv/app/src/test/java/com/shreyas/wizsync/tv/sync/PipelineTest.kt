@@ -25,12 +25,12 @@ class PipelineTest {
         assertEquals(30f, Presets.INSTANT.rate)
         assertTrue(Presets.INSTANT.ignoreBlackBars)
 
-        assertEquals(Mode.AVERAGE, Presets.MOVIE.mode)
+        assertEquals(Mode.VIBE, Presets.MOVIE.mode)
         assertEquals(0.45f, Presets.MOVIE.smoothing)
         assertEquals(1.4f, Presets.MOVIE.saturation)
         assertEquals(BrightnessMode.FOLLOW, Presets.MOVIE.brightnessMode)
         assertEquals(100, Presets.MOVIE.defaultBrightness)
-        assertEquals(80, Presets.MOVIE.leadMs)
+        assertEquals(0, Presets.MOVIE.leadMs)
         assertEquals(20f, Presets.MOVIE.rate)
         assertTrue(Presets.MOVIE.ignoreBlackBars)
 
@@ -61,7 +61,7 @@ class PipelineTest {
 
     @Test
     fun `follow mode maps level onto min brightness range`() {
-        val c = Pipeline().step(solid(128, 0, 0), Presets.MOVIE.copy(smoothing = 0f, saturation = 1f, leadMs = 0), 20)!!
+        val c = Pipeline().step(solid(128, 0, 0), Presets.MOVIE.copy(mode = Mode.AVERAGE, smoothing = 0f, saturation = 1f, leadMs = 0), 20)!!
         assertTrue(abs(c.dimming - 60) <= 1) // 20 + 80 * 128/255 ~= 60.2
     }
 
@@ -76,7 +76,7 @@ class PipelineTest {
     @Test
     fun `near black keeps last hue and drops dimming`() {
         val p = Pipeline()
-        val pr = Presets.MOVIE.copy(smoothing = 0f, saturation = 1f, leadMs = 0)
+        val pr = Presets.MOVIE.copy(mode = Mode.AVERAGE, smoothing = 0f, saturation = 1f, leadMs = 0)
         p.step(solid(0, 0, 255), pr, 10)
         val c = p.step(solid(1, 1, 1), pr, 10)!!
         assertEquals(255, c.b)
@@ -86,7 +86,7 @@ class PipelineTest {
     @Test
     fun `whites and greys go out as real white dimmed by the screen, despite min brightness 100`() {
         val p = Pipeline()
-        val pr = Presets.MOVIE.copy(smoothing = 0f, leadMs = 0) // saturation boost 1.4 stays on
+        val pr = Presets.MOVIE.copy(mode = Mode.AVERAGE, smoothing = 0f, leadMs = 0) // saturation boost 1.4 stays on
         val white = p.step(solid(255, 255, 255), pr, 100)!!
         assertEquals(ColorMath.NEUTRAL_KELVIN, white.kelvin)
         assertEquals(100, white.dimming)
