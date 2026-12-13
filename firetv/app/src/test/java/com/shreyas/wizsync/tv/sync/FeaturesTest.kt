@@ -169,7 +169,7 @@ class FeaturesTest {
     @Test fun `colour drift keeps changing while the picture is black`() {
         val (e, s, io) = setup("1.1.1.1")
         s.setBlackAction(BlackAction.DRIFT)
-        goBlack(e, io.first, 6_000_000_000L)
+        goBlack(e, io.first, 10_000_000_000L)
         val late = io.second.sent.takeLast(10).map { it.second }
         assertTrue(late.size == 10)
         assertNotEquals(late.first(), late.last())
@@ -183,10 +183,10 @@ class FeaturesTest {
         val before = io.second.sent.size
         io.first.frame = solid(0x010101)
         var t = 0L
-        // the first second is still "following" a dark picture; after the hold kicks in nothing more is sent
-        while (t < 1_200_000_000L) { t += 50_000_000L; e.tick(t) }
+        // the first five seconds are still "following" a dark picture; after the hold kicks in nothing more is sent
+        while (t < 5_200_000_000L) { t += 50_000_000L; e.tick(t) }
         val atPause = io.second.sent.size
-        while (t < 4_000_000_000L) { t += 50_000_000L; e.tick(t) }
+        while (t < 8_000_000_000L) { t += 50_000_000L; e.tick(t) }
         assertEquals(atPause, io.second.sent.size)
         assertTrue(atPause >= before)
     }
@@ -194,7 +194,7 @@ class FeaturesTest {
     @Test fun `a fixed black colour is where the fade ends`() {
         val (e, s, io) = setup("1.1.1.1")
         s.setBlackAction(BlackAction.BLUE)
-        goBlack(e, io.first, 3_000_000_000L)
+        goBlack(e, io.first, 7_000_000_000L)
         assertEquals(BlackAction.BLUE.fixed, io.second.sent.last().second)
     }
 

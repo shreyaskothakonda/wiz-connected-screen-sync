@@ -58,8 +58,9 @@ class Pipeline(val clock: () -> Long = System::nanoTime) {
 
         val prev = lastSent
         val rgb: Rgb = if (level < 0.02f) {
-            // near-black frame: keep the hue (or the white), let brightness fall
-            white = white || prev == null
+            // near-black frame: when brightness follows the picture, real white at the lowest dimming (close to off),
+            // whatever was showing before; fixed-brightness presets keep the last hue instead
+            white = preset.brightnessMode == BrightnessMode.FOLLOW || white || prev == null
             prev?.let { floatArrayOf(it.r.toFloat(), it.g.toFloat(), it.b.toFloat()) } ?: NEAR_BLACK_FALLBACK_WHITE
         } else {
             white = ColorMath.isWhiteish(target, preset.saturation, white)

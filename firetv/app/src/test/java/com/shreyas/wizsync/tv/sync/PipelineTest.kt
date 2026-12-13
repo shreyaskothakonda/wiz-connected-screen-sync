@@ -74,13 +74,18 @@ class PipelineTest {
     }
 
     @Test
-    fun `near black keeps last hue and drops dimming`() {
+    fun `near black goes close to off, and fixed presets keep the last hue`() {
         val p = Pipeline()
         val pr = Presets.MOVIE.copy(mode = Mode.AVERAGE, smoothing = 0f, saturation = 1f, leadMs = 0)
         p.step(solid(0, 0, 255), pr, 10)
         val c = p.step(solid(1, 1, 1), pr, 10)!!
-        assertEquals(255, c.b)
-        assertEquals(10, c.dimming)
+        assertTrue(c.isWhite)
+        assertEquals(1, c.dimming)
+        val fixed = Pipeline()
+        val party = Presets.PARTY.copy(smoothing = 0f, leadMs = 0)
+        fixed.step(solid(0, 0, 255), party, 80)
+        val k = fixed.step(solid(1, 1, 1), party, 80)
+        assertTrue("fixed preset should keep its hue on black: $k", k == null || (!k.isWhite && k.b == 255)) // null: unchanged
     }
 
     @Test
@@ -122,5 +127,15 @@ class PipelineTest {
             val c = Pipeline().step(solid(255, 255, 255), Presets.AMBIENT, b)!!
             assertTrue(c.dimming in 10..100)
         }
+    }
+
+    @Test
+    fun `near-black after a colour goes to 1 percent white when brightness follows the picture`() {
+        val p = Pipeline()
+        val pr = Presets.INSTANT
+        p.step(solid(200, 30, 30), pr, 100)
+        val black = p.step(solid(0, 0, 0), pr, 100)!!
+        assertTrue(black.isWhite)
+        assertEquals(1, black.dimming)
     }
 }

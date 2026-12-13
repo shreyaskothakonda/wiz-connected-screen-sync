@@ -29,7 +29,10 @@ import kotlin.math.roundToInt
  * 4. **Brightness from the scene's key.** Dimming follows the smoothed mean luminance. Low-key scenes go below the
  *    preset's floor (a steep curve below mean luminance 0.3) so a night scene is dim on the wall, not a
  *    full-brightness blue.
- * 5. **Cuts fade, they don't snap.** A cut detector compares a 3x3 grid of mean colours with the last frame. On a cut,
+ * 5. **Black goes close to off.** A black frame dims a colour to its 10% floor and then switches to 1% warm white,
+ *    so fades to black and dark gaps don't light the room. (SyncEngine only falls back to its "no picture" colour
+ *    after a long run of black.)
+ * 6. **Cuts fade, they don't snap.** A cut detector compares a 3x3 grid of mean colours with the last frame. On a cut,
  *    colour and brightness glide to the new shot over the transition time instead of jumping, and the shot-to-shot
  *    alternation of a dialogue scene barely moves the light because both shots feed the same palette.
  *
@@ -110,40 +113,55 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
         val exit = if (dark) DARK_COLOUR_EXIT else COLOUR_EXIT
         colourful = if (colourful) share >= exit else share >= enter
 
-        val level = (key / FULL_KEY).coerceIn(0f, 1f).pow(0.9f)
-        val target: FloatArray?   // OKLab target colour, null for white
-        var targetKelvin = 0
-        if (colourful && scores[peak] > 0f) {
-            target = toLab(vivid(clusterColour(peak), preset.saturation, dark))
-        } else {
-            val tint = tintOf(neutralR, neutralG, neutralB)
-            if (dark && tint != null) {
-                target = toLab(vivid(tint, preset.saturation, dark = true))
+        // a black frame (fade to black, a dark gap between scenes) takes the bulbs close to off: a colour first
+        // fades to its 10% floor, then becomes 1% warm white, so it never flashes white on the way down
+        val dimTarget: Float
+        val black = stats.meanLuma < BLACK_LUMA && preset.brightnessMode == BrightnessMode.FOLLOW
+        if (black) {
+            if (!white && lab != null && dim > 12f) {
+                dimTarget = 10f
             } else {
-                target = null
-                targetKelvin = if (dark) DARK_WHITE_KELVIN else ColorMath.whiteKelvin(floatArrayOf(neutralR, neutralG, neutralB))
+                if (!white || kelvin == 0) kelvin = DARK_WHITE_KELVIN
+                white = true
+                dimTarget = ColorMath.BLACK_DIMMING.toFloat()
+            }
+        } else {
+            val level = (key / FULL_KEY).coerceIn(0f, 1f).pow(0.9f)
+            val target: FloatArray?   // OKLab target colour, null for white
+            var targetKelvin = 0
+            if (colourful && scores[peak] > 0f) {
+                target = toLab(vivid(clusterColour(peak), preset.saturation, dark))
+            } else {
+                val tint = tintOf(neutralR, neutralG, neutralB)
+                if (dark && tint != null) {
+                    target = toLab(vivid(tint, preset.saturation, dark = true))
+                } else {
+                    target = null
+                    targetKelvin = if (dark) DARK_WHITE_KELVIN else ColorMath.whiteKelvin(floatArrayOf(neutralR, neutralG, neutralB))
+                }
+            }
+
+            // 5. glide
+            val cTau = if (cutting) maxOf(tauColour, CUT_FADE_S / 2f) else tauColour
+            val a = 1f - exp(-dt / cTau)
+            if (target != null) {
+                val prev = lab
+                lab = if (prev == null || first || white) target else FloatArray(3) { prev[it] + (target[it] - prev[it]) * a }
+                white = false
+                kelvin = 0
+            } else {
+                kelvin = if (!white || kelvin == 0) targetKelvin else (kelvin + (targetKelvin - kelvin) * a).roundToInt()
+                white = true
+            }
+
+            dimTarget = when {
+                preset.brightnessMode == BrightnessMode.FIXED -> brightness.toFloat()
+                white -> maxOf(ColorMath.BLACK_DIMMING.toFloat(), 100f * level * keyFactor(key))
+                else -> (brightness + (100 - brightness) * level) * keyFactor(key)
             }
         }
-
-        // 5. glide
-        val cTau = if (cutting) maxOf(tauColour, CUT_FADE_S / 2f) else tauColour
-        val a = 1f - exp(-dt / cTau)
-        if (target != null) {
-            val prev = lab
-            lab = if (prev == null || first || white) target else FloatArray(3) { prev[it] + (target[it] - prev[it]) * a }
-            white = false
-            kelvin = 0
-        } else {
-            kelvin = if (!white || kelvin == 0) targetKelvin else (kelvin + (targetKelvin - kelvin) * a).roundToInt()
-            white = true
-        }
-
-        val dimTarget = when {
-            preset.brightnessMode == BrightnessMode.FIXED -> brightness.toFloat()
-            white -> maxOf(ColorMath.BLACK_DIMMING.toFloat(), 100f * level * keyFactor(key))
-            else -> (brightness + (100 - brightness) * level) * keyFactor(key)
-        }
-        dim = if (dim < 0f) dimTarget else dim + (dimTarget - dim) * (1f - exp(-dt / kTau))
+        val dTau = if (black) minOf(kTau, BLACK_FADE_S) else kTau
+        dim = if (dim < 0f) dimTarget else dim + (dimTarget - dim) * (1f - exp(-dt / dTau))
 
         val rgb = if (white) floatArrayOf(255f, 255f, 255f) else fromLab(lab!!)
         val mx = maxOf(rgb[0], rgb[1], rgb[2], 1f)
@@ -202,6 +220,10 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
         const val CUT_DISTANCE = 0.10f
         const val CUT_FADE_S = 0.8f
         const val DARK_WHITE_KELVIN = 2700
+        /** Mean luminance of a frame that counts as black (about 5 of 255). */
+        const val BLACK_LUMA = 0.02f
+        /** Time constant of the fade down on black. */
+        const val BLACK_FADE_S = 0.25f
         const val MIN_SAT = 0.35f
         const val DARK_MIN_SAT = 0.6f
 

@@ -134,15 +134,17 @@ class SyncEngine(
         restDisabled(enabled)
         countFrame(nowNs)
 
-        val avgMax = ColorMath.brightnessOf(ColorMath.average(frame)) * 255f
-        if (avgMax < BLACK_BELOW) {
+        // Protected apps capture as pure black for minutes; a dark film scene or a fade to black is not that, so only
+        // an (almost) pixel-perfect black that lasts NO_PICTURE_HOLD_NS counts. Until then the pipeline keeps
+        // following the picture, which dims the bulbs right down on a black scene.
+        if (ColorMath.isNoPicture(frame)) {
             if (blackSinceNs < 0) blackSinceNs = nowNs
             if (state == SyncState.PausedNoPicture) {
                 fadeToResting(enabled, nowNs)
                 pingIfDue(enabled, nowNs)
                 return
             }
-            if (nowNs - blackSinceNs >= BLACK_HOLD_NS) {
+            if (nowNs - blackSinceNs >= NO_PICTURE_HOLD_NS) {
                 enterPaused(enabled, nowNs)
                 return
             }
@@ -316,9 +318,8 @@ class SyncEngine(
     }
 
     private companion object {
-        const val BLACK_BELOW = 8f
         const val ONE_SECOND_NS = 1_000_000_000L
-        const val BLACK_HOLD_NS = ONE_SECOND_NS
+        const val NO_PICTURE_HOLD_NS = 5 * ONE_SECOND_NS
         const val PING_EVERY_NS = 3_000_000_000L
         const val FADE_NS = 500_000_000f
         const val PING_EVERY_SENDS = 60

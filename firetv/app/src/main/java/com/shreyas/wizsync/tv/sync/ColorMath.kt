@@ -252,6 +252,22 @@ object ColorMath {
         return (k / 50f).roundToInt() * 50
     }
 
+    /** Peak channel above which a pixel counts as showing something (capture noise stays below it). */
+    const val NO_PICTURE_LEVEL = 6
+
+    /**
+     * True when [f] is what a protected app captures as: (almost) every pixel pure black. A dark film scene still has
+     * more than [litShare] of its pixels lit (a moon, a lamp, a face), so it is not "no picture".
+     */
+    fun isNoPicture(f: Frame, litShare: Float = 0.005f): Boolean {
+        val allowed = (f.px.size * litShare).toInt()
+        var lit = 0
+        for (p in f.px) {
+            if (maxChannel(p) > NO_PICTURE_LEVEL && ++lit > allowed) return false
+        }
+        return true
+    }
+
     /** Peak channel as a fraction, 0..1. */
     fun brightnessOf(c: Rgb): Float = maxOf(c[0], c[1], c[2]) / 255f
 

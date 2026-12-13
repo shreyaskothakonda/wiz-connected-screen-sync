@@ -43,11 +43,11 @@ class SyncEngineTest {
         assertEquals(255, sink.sent.last().second.b)
     }
 
-    @Test fun `black for one second fades to resting and resumes on picture`() {
+    @Test fun `five seconds of pure black fades to resting and resumes on picture`() {
         val src = FakeSource(); val sink = FakeSink(); val (e, _) = engine(src, sink, "1.1.1.1")
         src.frame = solid(0, 0, 200); e.tick(0); src.frame = solid(2, 2, 2)
         var t = 0L
-        while (t < 1_600_000_000) { t += 50_000_000; e.tick(t) }
+        while (t < 5_600_000_000) { t += 50_000_000; e.tick(t) }
         assertEquals(SyncState.PausedNoPicture, e.state)
         assertEquals(WARM_WHITE, sink.sent.last().second)
         src.frame = solid(0, 200, 0); e.tick(t + 50_000_000)
@@ -107,7 +107,7 @@ class SyncEngineTest {
         val src = FakeSource(); val sink = FakeSink(); val (e, _) = engine(src, sink, "1.1.1.1")
         src.frame = solid(0, 0, 200); e.tick(0); src.frame = solid(1, 1, 1)
         var t = 0L
-        while (t < 2_000_000_000L) { t += 33_000_000L; e.tick(t) }
+        while (t < 6_000_000_000L) { t += 33_000_000L; e.tick(t) }
         assertEquals(SyncState.PausedNoPicture, e.state)
         val before = sink.sent.size
         e.restore("1.1.1.1")
@@ -229,7 +229,7 @@ class SyncEngineTest {
         src.frame = solid(0, 0, 255); e.tick(0)
         src.frame = solid(2, 2, 2)
         var t = 0L
-        while (t < 1_600_000_000) { t += 50_000_000; e.tick(t) }
+        while (t < 5_600_000_000) { t += 50_000_000; e.tick(t) }
         assertEquals(SyncState.PausedNoPicture, e.state)
         src.frame = solid(0, 0, 255); e.tick(t + 50_000_000)
         val c = sink.sent.last().second
@@ -271,5 +271,35 @@ class SyncEngineTest {
         src.frame = solid(0, 200, 0); var n = 0
         e.runLoop(stop = { ++n > 5 })
         assertEquals(WARM_WHITE, sink.sent.last().second); assertEquals(SyncState.Ready, e.state)
+    }
+
+    @Test fun `a dark film scene or a short fade to black dims the bulbs instead of resting on warm white`() {
+        val src = FakeSource(); val sink = FakeSink(); val (e, s) = engine(src, sink, "1.1.1.1")
+        s.setPreset("movie")
+        // black and white night: black with a small moon (2 of 100 pixels lit). A 4x4 frame would not do: the
+        // black-bar crop would keep only the moon's row and columns and see a bright white picture.
+        val px = IntArray(100) { 0x020202 }; px[44] = 0xD8D8D8; px[45] = 0xD8D8D8
+        src.frame = Frame(10, 10, px)
+        var t = 0L
+        while (t < 8_000_000_000L) { t += 50_000_000L; e.tick(t) }
+        assertTrue(e.state is SyncState.Syncing)
+        assertFalse(sink.sent.any { it.second == WARM_WHITE })
+        assertTrue(sink.sent.last().second.dimming <= 20)
+
+        // three seconds of pure black between scenes: still following, so the bulbs go nearly off
+        src.frame = solid(0, 0, 0)
+        val end = t + 3_000_000_000L
+        while (t < end) { t += 50_000_000L; e.tick(t) }
+        assertTrue(e.state is SyncState.Syncing)
+        assertFalse(sink.sent.any { it.second == WARM_WHITE })
+        assertTrue(sink.sent.last().second.dimming <= 5)
+    }
+
+    @Test fun `no picture means almost every pixel is black`() {
+        assertTrue(ColorMath.isNoPicture(solid(0, 0, 0)))
+        assertTrue(ColorMath.isNoPicture(solid(5, 5, 5)))
+        assertFalse(ColorMath.isNoPicture(solid(20, 20, 20)))
+        val px = IntArray(16) { 0 }; px[3] = 0xFFFFFF
+        assertFalse(ColorMath.isNoPicture(Frame(4, 4, px))) // one lit pixel in 16 is a picture
     }
 }

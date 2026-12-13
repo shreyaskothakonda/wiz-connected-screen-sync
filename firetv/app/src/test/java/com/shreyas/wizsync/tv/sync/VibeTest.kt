@@ -112,4 +112,25 @@ class VibeTest {
         val back = VibeTracker.fromLab(VibeTracker.toLab(c))
         for (i in 0..2) assertEquals(c[i], back[i], 0.6f)
     }
+
+    @Test fun `fade to black goes to 1 percent warm white without a bright white flash`() {
+        val clock = FakeClock()
+        val t = VibeTracker { clock.ns }
+        feed(t, clock, mix(1f to 0xB4281E), 3f)
+        val black = feed(t, clock, mix(1f to 0x000000), 3f)
+        for (c in black) assertTrue("bright white on the way down: $c", !c.isWhite || c.dimming <= 11)
+        val last = black.last()
+        assertTrue(last.isWhite)
+        assertEquals(1, last.dimming)
+        assertEquals(VibeTracker.DARK_WHITE_KELVIN, last.kelvin)
+    }
+
+    @Test fun `black and white film fades to 1 percent on black`() {
+        val clock = FakeClock()
+        val t = VibeTracker { clock.ns }
+        feed(t, clock, mix(0.6f to 0xE6E6E6, 0.4f to 0x808080), 3f) // bright black-and-white scene
+        val last = feed(t, clock, mix(1f to 0x020202), 3f).last()
+        assertTrue(last.isWhite)
+        assertEquals(1, last.dimming)
+    }
 }

@@ -13,7 +13,7 @@ Tested on a Fire TV Stick 4K Max (Fire OS 7.7.1.3).
 - Turns the bulbs off when the Stick goes to sleep.
 - Works on YouTube, the home screen, and players such as Plex, Kodi and VLC.
 
-**What it does not do:** apps that mark their video as protected (most subscription streaming apps) capture as black, so the bulbs fade to warm white after 1 s of black and resume when a picture returns. This is enforced by the system and cannot be worked around.
+**What it does not do:** apps that mark their video as protected (most subscription streaming apps) capture as black, so the bulbs fade to warm white after 5 s of pure black and resume when a picture returns. This is enforced by the system and cannot be worked around.
 
 ## Setup
 
