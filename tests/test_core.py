@@ -42,6 +42,7 @@ class FakeBulb:
 
     def __init__(self, cfg): self.error = None
     async def set_rgb(self, r, g, b, dim): FakeBulb.sent.append((r, g, b, dim))
+    async def set_white(self, kelvin, dim): FakeBulb.sent.append(("white", kelvin, dim))
     def close(self): pass
 
 
@@ -259,6 +260,7 @@ def test_stop_action_sends_warm_white_or_off():
         log = []
         def __init__(self, cfg): super().__init__(cfg)
         async def set_rgb(self, r, g, b, dim): Rec.log.append(("rgb", r, g, b, dim))
+        async def set_white(self, kelvin, dim): Rec.log.append(("white", kelvin, dim))
         async def turn_off(self): Rec.log.append(("off",))
 
     async def run(action):
@@ -271,7 +273,7 @@ def test_stop_action_sends_warm_white_or_off():
 
     assert asyncio.run(run("leave")) == []
     assert asyncio.run(run("off")) == [("off",)]
-    assert asyncio.run(run("warm")) == [("rgb", 255, 214, 170, 80)]
+    assert asyncio.run(run("warm")) == [("white", 2700, 80)]
 
 
 def test_camera_capturer_skips_metadata_nodes_and_recovers(monkeypatch):
@@ -329,3 +331,51 @@ def test_camera_capturer_skips_metadata_nodes_and_recovers(monkeypatch):
     assert tuple(cam.grab(1)[0, 0]) == (255, 0, 0) and len(opened) == n + 1   # reopened, not wedged
     cam.close()
     assert cam._caps == {}
+
+
+def test_whites_and_greys_are_white_light_dimmed_by_the_screen():
+    from app.engine import _Pipeline
+    s = Settings(smoothing=0.0, rate=12.0, saturation=1.8, lead=0, min_brightness=100)
+    p = _Pipeline()
+    rgb, dim, _, kelvin = p.step(solid((255, 255, 255)), s)
+    assert kelvin == color.NEUTRAL_KELVIN and dim == 100
+    _, dim, _, kelvin = p.step(solid((128, 128, 128)), s)
+    assert kelvin and dim == 50                          # grey: same white, half as bright, despite min 100%
+    _, dim, _, kelvin = p.step(solid((0, 0, 0)), s)
+    assert kelvin and dim == 10                          # black: dimmest white
+    _, dim, _, kelvin = p.step(solid((200, 30, 30)), s)
+    assert kelvin == 0 and dim == 100                    # a real colour still uses RGB and min brightness
+
+
+def test_whiteish_thresholds_tint_and_hysteresis():
+    assert color.is_whiteish((250, 245, 240))            # slightly warm white
+    assert color.is_whiteish((20, 22, 32))               # dim bluish grey (dark-mode UI)
+    assert not color.is_whiteish((255, 120, 60))         # orange
+    assert not color.is_whiteish((10, 20, 60))           # dark blue night scene
+    assert color.is_whiteish((255, 216, 216), boost=1.8)  # boost 1.8 made a 0.08 tint look like 0.15
+    assert not color.is_whiteish((255, 220, 210))         # 0.18: not white when entering...
+    assert color.is_whiteish((255, 220, 210), was_white=True)  # ...but stays white once there
+    assert color.white_kelvin((200, 200, 200)) == 4000
+    assert color.white_kelvin((230, 240, 255)) > 4000 > color.white_kelvin((255, 240, 225))
+
+
+def test_bulbs_send_real_white():
+    from app.bulb import Bulb, TuyaBulb
+    sent = []
+
+    class T:
+        def sendto(self, data): sent.append(data)
+        def is_closing(self): return False
+    b = Bulb("1.2.3.4"); b._transport = T()
+    asyncio.run(b.set_white(4000, 50))
+    assert b'"temp": 4000' in sent[0] and b'"dimming": 50' in sent[0] and b'"r"' not in sent[0]
+
+    class Dev:
+        calls = []
+        def set_white_percentage(self, brightness=100, colourtemp=0, nowait=False):
+            Dev.calls.append((brightness, round(colourtemp))); return {"dps": {}}
+        def close(self): pass
+    t = TuyaBulb({"dev_id": "d", "ip": "x", "key": "k"}); t._dev = Dev()
+    t.send_now(("white", 4600, 30))
+    assert Dev.calls == [(30, 50)]
+    t.close()

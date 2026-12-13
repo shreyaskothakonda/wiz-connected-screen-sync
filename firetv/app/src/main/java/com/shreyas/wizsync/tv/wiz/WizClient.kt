@@ -93,11 +93,11 @@ class WizClient(val port: Int = 38899) : Closeable {
     /** White blink: 100 -> 20 -> 100 with 300 ms gaps. Does not restore the previous colour. */
     fun identify(ip: String) {
         try {
-            send(ip, BulbCommand(255, 255, 255, 100))
+            send(ip, BulbCommand(255, 255, 255, 100, kelvin = 4000))
             Thread.sleep(300)
-            send(ip, BulbCommand(255, 255, 255, 20))
+            send(ip, BulbCommand(255, 255, 255, 20, kelvin = 4000))
             Thread.sleep(300)
-            send(ip, BulbCommand(255, 255, 255, 100))
+            send(ip, BulbCommand(255, 255, 255, 100, kelvin = 4000))
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         }

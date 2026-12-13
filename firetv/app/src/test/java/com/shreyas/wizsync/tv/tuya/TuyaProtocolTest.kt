@@ -83,6 +83,12 @@ class TuyaProtocolTest {
         assertTrue(TuyaProtocol.colourDps(1, 2, 3, 10).contains("\"20\":true,\"21\":\"colour\""))
     }
 
+    @Test fun `white DPs use white mode, brightness and temperature like tinytuya`() {
+        assertEquals("""{"20":true,"21":"white","22":500,"23":500}""", TuyaProtocol.whiteDps(4600, 50))
+        assertEquals("""{"20":true,"21":"white","22":100,"23":0}""", TuyaProtocol.whiteDps(2000, 3))
+        assertEquals("""{"20":true,"21":"white","22":1000,"23":1000}""", TuyaProtocol.whiteDps(9000, 100))
+    }
+
     @Test fun `discovery request is a 6699 frame carrying the app's address`() {
         val req = TuyaDiscovery.request("192.168.0.20")
         assertEquals("{\"from\":\"app\",\"ip\":\"192.168.0.20\"}", TuyaProtocol.decodeBroadcast(req))

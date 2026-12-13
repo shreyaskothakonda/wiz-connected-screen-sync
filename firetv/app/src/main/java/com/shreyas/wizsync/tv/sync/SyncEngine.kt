@@ -269,6 +269,7 @@ class SyncEngine(
         g = (a.g + (b.g - a.g) * f).roundToInt(),
         b = (a.b + (b.b - a.b) * f).roundToInt(),
         dimming = (a.dimming + (b.dimming - a.dimming) * f).roundToInt(),
+        kelvin = if (f < 0.5f) a.kelvin else b.kelvin, // white and colour can't blend; switch halfway
     )
 
     /** Pings any bulb not pinged for [PING_EVERY_NS], whatever the send count. */

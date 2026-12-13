@@ -64,6 +64,11 @@ class WizClientTest {
         assertTrue(p.getBoolean("state")); assertEquals(10, p.getInt("r")); assertEquals(30, p.getInt("b")); assertEquals(55, p.getInt("dimming"))
     }
 
+    @Test fun `setPilot sends real white as temp without rgb`() {
+        val p = JSONObject(WizJson.setPilot(BulbCommand(255, 255, 255, 40, kelvin = 4000))).getJSONObject("params")
+        assertEquals(4000, p.getInt("temp")); assertEquals(40, p.getInt("dimming")); assertTrue(!p.has("r"))
+    }
+
     @Test fun `setPilot clamps dimming`() {
         assertEquals(10, JSONObject(WizJson.setPilot(BulbCommand(0, 0, 0, 3))).getJSONObject("params").getInt("dimming"))
     }

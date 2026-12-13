@@ -12,7 +12,7 @@ from . import color
 
 CONFIG_PATH = Path(os.environ.get("WIZSYNC_CONFIG") or Path(__file__).resolve().parent.parent / "config.json")
 
-WARM_WHITE = (255, 214, 170, 80)  # r, g, b, dimming used by the "warm white" stop action
+WARM_WHITE = (2700, 80)  # colour temperature (K), dimming used by the "warm white" stop action
 
 PRESETS = {
     "movie": {"mode": "average", "smoothing": 0.45, "saturation": 1.4, "brightness_mode": "follow",
@@ -190,9 +190,13 @@ class _Pipeline:
         self.prev_c = None
         self.prev_t = None
         self.last_sent = None
+        self.white = False
 
     def step(self, img, s: Settings):
-        """Returns (rgb, dimming, shown_rgb) when the bulbs should be updated, else None."""
+        """Returns (rgb, dimming, shown_rgb, kelvin) when the bulbs should be updated, else None.
+
+        kelvin is 0 for a colour, or the white temperature to use instead of rgb for whites, greys and blacks.
+        """
         raw = color.boost_saturation(color.EXTRACTORS[s.mode](img), s.saturation)
         self.smoothed = color.smooth(self.smoothed, raw, s.smoothing ** (10 / s.rate))
         now = time.monotonic()
@@ -202,16 +206,30 @@ class _Pipeline:
         self.prev_c, self.prev_t = self.smoothed, now
         target = tuple(max(0.0, min(255.0, c + v * s.lead / 1000)) for c, v in zip(self.smoothed, self.vel))
         level = color.brightness_of(target)
-        if level < 0.02:  # near-black frame: keep the hue, let brightness fall
+        if level < 0.02:  # near-black frame: keep the hue (or the white), let brightness fall
             rgb = self.last_sent[0] if self.last_sent else (255, 255, 255)
+            self.white = self.white or self.last_sent is None
         else:
             rgb = tuple(c / level for c in target)  # normalise; brightness goes via dimming
-        dim = s.brightness if s.brightness_mode == "fixed" else s.min_brightness + (100 - s.min_brightness) * level
-        out = (tuple(round(c) for c in rgb), round(dim))
-        if self.last_sent is not None and color.distance(out[0], self.last_sent[0]) <= 2 and abs(out[1] - self.last_sent[1]) <= 1:
+            self.white = color.is_whiteish(target, s.saturation, self.white)
+        if s.brightness_mode == "fixed":
+            dim = s.brightness
+        elif self.white:
+            # whites, greys and blacks dim with the screen; min brightness is for colours (see README)
+            dim = max(10, 100 * level)
+        else:
+            dim = s.min_brightness + (100 - s.min_brightness) * level
+        if self.white:
+            kelvin = color.white_kelvin(target) if level >= 0.02 else (self.last_sent[2] if self.last_sent and self.last_sent[2] else color.NEUTRAL_KELVIN)
+        else:
+            kelvin = 0
+        out = (tuple(round(c) for c in rgb), round(dim), kelvin)
+        last = self.last_sent
+        if (last is not None and color.distance(out[0], last[0]) <= 2 and abs(out[1] - last[1]) <= 1
+                and (out[2] == 0) == (last[2] == 0) and abs(out[2] - last[2]) < 150):
             return None
         self.last_sent = out
-        return out[0], out[1], [round(c * out[1] / 100) for c in out[0]]
+        return out[0], out[1], [round(c * out[1] / 100) for c in out[0]], kelvin
 
 
 class Engine:
@@ -287,7 +305,7 @@ class Engine:
         try:
             for b in bulbs:
                 try:
-                    await (b.turn_off() if action == "off" else b.set_rgb(*WARM_WHITE))
+                    await (b.turn_off() if action == "off" else b.set_white(*WARM_WHITE))
                 except Exception as e:
                     self.status.update(error=str(e))
             await asyncio.sleep(0.4)  # let datagrams / the Tuya worker thread send before closing
@@ -328,9 +346,10 @@ class Engine:
                         out = pipe.step(color.zone_crop(img, zone), s)
                         if out is None:
                             continue
-                        rgb, dim, shown = out
+                        rgb, dim, shown, kelvin = out
                         results = await asyncio.gather(
-                            *(b.set_rgb(*rgb, dim) for z, b in bulbs if z == zone), return_exceptions=True)
+                            *((b.set_white(kelvin, dim) if kelvin else b.set_rgb(*rgb, dim))
+                              for z, b in bulbs if z == zone), return_exceptions=True)
                         errs = [str(r) for r in results if isinstance(r, Exception)]
                         if errs:
                             raise RuntimeError("; ".join(errs))

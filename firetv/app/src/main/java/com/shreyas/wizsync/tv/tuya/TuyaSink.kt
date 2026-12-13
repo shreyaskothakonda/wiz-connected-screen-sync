@@ -22,7 +22,8 @@ class TuyaSink {
     }
 
     fun send(b: Bulb, cmd: BulbCommand) {
-        device(b)?.colour(cmd.r, cmd.g, cmd.b, cmd.dimming)
+        val d = device(b) ?: return
+        if (cmd.isWhite) d.white(cmd.kelvin, cmd.dimming) else d.colour(cmd.r, cmd.g, cmd.b, cmd.dimming)
     }
 
     fun setState(b: Bulb, on: Boolean) {
