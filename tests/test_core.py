@@ -342,7 +342,7 @@ def test_whites_and_greys_are_white_light_dimmed_by_the_screen():
     _, dim, _, kelvin = p.step(solid((128, 128, 128)), s)
     assert kelvin and dim == 50                          # grey: same white, half as bright, despite min 100%
     _, dim, _, kelvin = p.step(solid((0, 0, 0)), s)
-    assert kelvin and dim == 10                          # black: dimmest white
+    assert kelvin and dim == 1                           # black: close to off
     _, dim, _, kelvin = p.step(solid((200, 30, 30)), s)
     assert kelvin == 0 and dim == 100                    # a real colour still uses RGB and min brightness
 
@@ -369,6 +369,8 @@ def test_bulbs_send_real_white():
     b = Bulb("1.2.3.4"); b._transport = T()
     asyncio.run(b.set_white(4000, 50))
     assert b'"temp": 4000' in sent[0] and b'"dimming": 50' in sent[0] and b'"r"' not in sent[0]
+    asyncio.run(b.set_white(4000, 1))
+    assert b'"dimming": 1}' in sent[1]
 
     class Dev:
         calls = []
@@ -377,5 +379,6 @@ def test_bulbs_send_real_white():
         def close(self): pass
     t = TuyaBulb({"dev_id": "d", "ip": "x", "key": "k"}); t._dev = Dev()
     t.send_now(("white", 4600, 30))
-    assert Dev.calls == [(30, 50)]
+    t.send_now(("white", 2700, 1))
+    assert Dev.calls == [(30, 50), (1, 0)]
     t.close()

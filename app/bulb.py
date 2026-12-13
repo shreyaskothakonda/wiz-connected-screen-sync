@@ -69,6 +69,9 @@ async def probe(ip: str, timeout: float = 1.0, tries: int = 2) -> dict | None:
         transport.close()
 
 
+# lowest dimming WiZ takes for white light; the documented range is 10-100 but current firmware accepts lower
+WIZ_MIN_WHITE_DIMMING = 1
+
 class Bulb:
     def __init__(self, ip: str):
         self.ip = ip
@@ -96,7 +99,7 @@ class Bulb:
         """Real white from the bulb's white LEDs; WiZ takes 2200-6500 K."""
         await self._send("setPilot", {
             "state": True, "temp": max(2200, min(6500, int(kelvin))),
-            "dimming": max(10, min(100, int(dimming))),
+            "dimming": max(WIZ_MIN_WHITE_DIMMING, min(100, int(dimming))),
         })
 
     async def turn_on(self):

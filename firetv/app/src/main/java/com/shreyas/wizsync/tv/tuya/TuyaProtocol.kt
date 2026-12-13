@@ -243,11 +243,11 @@ object TuyaProtocol {
     }
 
     /**
-     * Real white light: white mode, brightness (DP 22, 10..1000) and colour temperature (DP 23, 0 = 2700 K warm ..
+     * Real white light: white mode, brightness (DP 22, 10..1000, so down to 1%) and colour temperature (DP 23, 0 = 2700 K warm ..
      * 1000 = 6500 K cool).
      */
     fun whiteDps(kelvin: Int, dimming: Int): String {
-        val bright = (dimming.coerceIn(10, 100) * 10)
+        val bright = (dimming.coerceIn(1, 100) * 10)
         val temp = ((kelvin.coerceIn(2700, 6500) - 2700) / 3.8f).roundToInt().coerceIn(0, 1000)
         return """{"20":true,"21":"white","22":$bright,"23":$temp}"""
     }

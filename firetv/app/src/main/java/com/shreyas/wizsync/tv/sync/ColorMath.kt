@@ -231,6 +231,9 @@ object ColorMath {
     const val MIN_KELVIN = 2700
     const val MAX_KELVIN = 6500
 
+    /** Whites dim down to this on black: as close to off as the bulbs go while staying on. */
+    const val BLACK_DIMMING = 1
+
     /** True for whites, greys and blacks. [boost] is the saturation boost already applied to [c]. */
     fun isWhiteish(c: Rgb, boost: Float = 1f, wasWhite: Boolean = false): Boolean {
         val mx = maxOf(c[0], c[1], c[2])

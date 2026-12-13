@@ -85,7 +85,8 @@ class TuyaProtocolTest {
 
     @Test fun `white DPs use white mode, brightness and temperature like tinytuya`() {
         assertEquals("""{"20":true,"21":"white","22":500,"23":500}""", TuyaProtocol.whiteDps(4600, 50))
-        assertEquals("""{"20":true,"21":"white","22":100,"23":0}""", TuyaProtocol.whiteDps(2000, 3))
+        assertEquals("""{"20":true,"21":"white","22":30,"23":0}""", TuyaProtocol.whiteDps(2000, 3))
+        assertEquals("""{"20":true,"21":"white","22":10,"23":0}""", TuyaProtocol.whiteDps(2700, 0))
         assertEquals("""{"20":true,"21":"white","22":1000,"23":1000}""", TuyaProtocol.whiteDps(9000, 100))
     }
 

@@ -5,7 +5,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * One update for a bulb: an RGB colour (0..255) plus a dimming level (10..100). When [kelvin] is above 0 the bulb
+ * One update for a bulb: an RGB colour (0..255) plus a dimming level (10..100, or down to 1 for white). When [kelvin] is above 0 the bulb
  * shows real white light at that colour temperature instead, and r/g/b only describe the colour for the UI.
  */
 data class BulbCommand(val r: Int, val g: Int, val b: Int, val dimming: Int, val kelvin: Int = 0) {
@@ -79,7 +79,7 @@ class Pipeline(val clock: () -> Long = System::nanoTime) {
             r = rgb[0].roundToInt(),
             g = rgb[1].roundToInt(),
             b = rgb[2].roundToInt(),
-            dimming = dimFloat.roundToInt().coerceIn(10, 100),
+            dimming = dimFloat.roundToInt().coerceIn(if (white) ColorMath.BLACK_DIMMING else 10, 100),
             kelvin = kelvin,
         )
 

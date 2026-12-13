@@ -152,6 +152,7 @@ def distance(a, b) -> float:
 WHITE_ENTER_SAT, WHITE_EXIT_SAT = 0.12, 0.18          # (max - min) / max
 WHITE_ENTER_CHROMA, WHITE_EXIT_CHROMA = 14.0, 20.0     # max - min, catches dim tinted greys
 NEUTRAL_KELVIN, MIN_KELVIN, MAX_KELVIN = 4000, 2700, 6500
+BLACK_DIMMING = 1  # whites dim down to this on black: as close to off as the bulbs go while staying on
 
 
 def is_whiteish(rgb, boost: float = 1.0, was_white: bool = False) -> bool:

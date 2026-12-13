@@ -67,6 +67,8 @@ class WizClientTest {
     @Test fun `setPilot sends real white as temp without rgb`() {
         val p = JSONObject(WizJson.setPilot(BulbCommand(255, 255, 255, 40, kelvin = 4000))).getJSONObject("params")
         assertEquals(4000, p.getInt("temp")); assertEquals(40, p.getInt("dimming")); assertTrue(!p.has("r"))
+        val black = JSONObject(WizJson.setPilot(BulbCommand(255, 255, 255, 1, kelvin = 4000))).getJSONObject("params")
+        assertEquals(1, black.getInt("dimming")) // white goes below the colour floor of 10
     }
 
     @Test fun `setPilot clamps dimming`() {

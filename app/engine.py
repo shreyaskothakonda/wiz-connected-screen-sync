@@ -216,7 +216,7 @@ class _Pipeline:
             dim = s.brightness
         elif self.white:
             # whites, greys and blacks dim with the screen; min brightness is for colours (see README)
-            dim = max(10, 100 * level)
+            dim = max(color.BLACK_DIMMING, 100 * level)
         else:
             dim = s.min_brightness + (100 - s.min_brightness) * level
         if self.white:

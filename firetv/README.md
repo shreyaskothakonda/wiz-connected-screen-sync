@@ -73,7 +73,7 @@ Pick a preset, adjust brightness if you like, and press **Start**. Fire OS shows
 
 The brightness slider changes the floor for "follows the picture" presets and the fixed level for fixed ones, remembered per preset.
 
-Whites and greys on screen turn the bulbs to real white light (their white LEDs, 2700 to 6500 K following the screen's tint) instead of an RGB mix, which looks purple. In "follows the picture" presets, whites, greys and blacks dim with the screen (black is 10%) even with the floor at 100%; the floor still applies to colours.
+Whites and greys on screen turn the bulbs to real white light (their white LEDs, 2700 to 6500 K following the screen's tint) instead of an RGB mix, which looks purple. In "follows the picture" presets, whites, greys and blacks dim with the screen (black goes down to 1%, close to off) even with the floor at 100%; the floor still applies to colours.
 
 ## Troubleshooting
 

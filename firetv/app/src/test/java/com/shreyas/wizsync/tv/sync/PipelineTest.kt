@@ -95,7 +95,7 @@ class PipelineTest {
         assertEquals(50, grey.dimming)
         val black = p.step(solid(0, 0, 0), pr, 100)!!
         assertTrue(black.isWhite)
-        assertEquals(10, black.dimming)
+        assertEquals(1, black.dimming) // close to off
         val red = p.step(solid(200, 30, 30), pr, 100)!!
         assertFalse(red.isWhite)
         assertEquals(100, red.dimming) // colours keep the min brightness rule
