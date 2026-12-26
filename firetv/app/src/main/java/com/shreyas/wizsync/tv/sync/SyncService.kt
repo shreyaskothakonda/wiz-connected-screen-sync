@@ -146,15 +146,26 @@ class SyncService : Service() {
             val cur = Session(mp)
             s = cur
             session = cur
-            val src = ProjectionFrameSource(mp, projectionCallback)
+            val debugBuild = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+            val capFile = java.io.File(filesDir, "capture")
+            val cap = if (debugBuild && capFile.exists()) CaptureConfig.parse(capFile.readText(), CaptureConfig(96, 54)) else CaptureConfig(96, 54)
+            if (cap != CaptureConfig(96, 54)) Log.i(TAG, "capture $cap")
+            val src = ProjectionFrameSource(mp, projectionCallback, capture = cap)
             cur.source = src
             val snk = BulbRouter(App.settings, WizSink(App.wiz), TuyaSink())
             cur.sink = snk
             val refinder = BulbRefinder(App.settings, ::discoverWithLock) { mac, from, to ->
                 Log.i(TAG, "bulb $mac moved $from -> $to")
             }
-            val eng = SyncEngine(src, snk, App.settings, refind = refinder::request)
+            val audio = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            val eng = SyncEngine(
+                src, snk, App.settings, refind = refinder::request,
+                videoGate = VideoSwapGate { audio.isMusicActive },
+                deviceSwaps = { App.settings.videoSwapFor(android.os.Build.FINGERPRINT) ?: VideoProbe.knownToSwap(android.os.Build.MODEL) },
+            )
             eng.onState = { st -> main.post { listeners.forEach { it(st) } } }
+            val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+            if (debuggable && java.io.File(filesDir, "trace").exists()) eng.trace = Trace({ Log.i(TAG, it) }, filesDir)
             cur.engine = eng
             registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
             cur.receiverRegistered = true

@@ -25,6 +25,10 @@ class SyncEngine(
     val clock: () -> Long = System::nanoTime,
     val sleep: (Long) -> Unit = Thread::sleep,
     val refind: (() -> Unit)? = null,
+    /** Corrects the red/blue-swapped video capture of some Fire TV models; null leaves frames as captured. */
+    val videoGate: VideoSwapGate? = null,
+    /** Whether this device's video capture swaps red and blue (self-test result), or null when unknown. */
+    val deviceSwaps: () -> Boolean? = { null },
 ) {
     @Volatile var state: SyncState = SyncState.Ready
         private set(value) {
@@ -32,6 +36,8 @@ class SyncEngine(
             onState?.invoke(value)
         }
     @Volatile var onState: ((SyncState) -> Unit)? = null
+    /** Debug-build measurement hook; null in normal use. */
+    @Volatile var trace: Trace? = null
 
     private val unhealthySet: MutableSet<String> = ConcurrentHashMap.newKeySet()
     val unhealthy: Set<String> = unhealthySet
@@ -43,6 +49,7 @@ class SyncEngine(
     private val pipelines = HashMap<Zone, Pipeline>()
     private val lastCmdByZone = HashMap<Zone, BulbCommand>()
     private val lastSentByIp = HashMap<String, BulbCommand>()
+    private var swapBuf = IntArray(0)
     /** When each bulb was last sent a colour, so a still picture is re-sent now and then (UDP can drop a packet). */
     private val lastSendNs = HashMap<String, Long>()
     private var shownCmd: BulbCommand? = null
@@ -129,13 +136,18 @@ class SyncEngine(
     @Synchronized
     fun tick(nowNs: Long) {
         if (off) return
-        val frame = source.latest() ?: return
+        val captured = source.latest() ?: return
+        val frame = if (videoGate?.shouldSwap(settings.videoFix, deviceSwaps(), nowNs) == true) {
+            VideoSwapGate.swapped(captured, swapBuf.takeIf { it.size == captured.px.size } ?: IntArray(captured.px.size).also { swapBuf = it })
+        } else captured
         lastTickNs = nowNs
         val preset = settings.effectivePreset()
         val bulbs = settings.enabledBulbs()
         val enabled = bulbs.map { it.ip }
         restDisabled(enabled)
         countFrame(nowNs)
+        val tr = trace
+        tr?.frame(nowNs, frame)
 
         // Protected apps capture as pure black for minutes; a dark film scene or a fade to black is not that, so only
         // an (almost) pixel-perfect black that lasts NO_PICTURE_HOLD_NS counts. Until then the pipeline keeps
@@ -163,7 +175,9 @@ class SyncEngine(
         val fresh = HashMap<Zone, BulbCommand>()
         for (zone in zones) {
             val pipe = pipelines.getOrPut(zone) { Pipeline(clock) }
-            val cmd = pipe.step(ColorMath.zoneCrop(picture, zone), preset, brightness, cropBars = false)
+            val crop = ColorMath.zoneCrop(picture, zone)
+            val cmd = pipe.step(crop, preset, brightness, cropBars = false)
+            tr?.zone(nowNs, zone, crop, cmd ?: lastCmdByZone[zone])
             if (cmd != null) {
                 fresh[zone] = cmd
                 lastCmdByZone[zone] = cmd

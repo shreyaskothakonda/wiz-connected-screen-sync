@@ -6,6 +6,7 @@ import com.shreyas.wizsync.tv.sync.Preset
 import com.shreyas.wizsync.tv.sync.Presets
 import com.shreyas.wizsync.tv.sync.StopAction
 import com.shreyas.wizsync.tv.sync.Tuning
+import com.shreyas.wizsync.tv.sync.VideoFix
 import com.shreyas.wizsync.tv.sync.Zone
 import com.shreyas.wizsync.tv.wiz.Discovered
 import org.json.JSONArray
@@ -64,6 +65,9 @@ class Settings(private val store: KeyValueStore) {
     private var stopActionState: StopAction = StopAction.DEFAULT
     private var blackActionState: BlackAction = BlackAction.DEFAULT
     private var startOnWakeState = false
+    private var videoFixState: VideoFix = VideoFix.DEFAULT
+    private var probeFingerprint = ""
+    private var probeSwaps = false
 
     /**
      * Wall-clock time (ms) at which the running sync should stop, or 0 for no sleep timer. Not persisted: a timer
@@ -97,6 +101,19 @@ class Settings(private val store: KeyValueStore) {
     @get:Synchronized
     val startOnWake: Boolean get() = startOnWakeState
 
+    @get:Synchronized
+    val videoFix: VideoFix get() = videoFixState
+
+    /** The video-capture self-test result for this Fire OS build ([fingerprint]), or null when it has not run on it. */
+    @Synchronized
+    fun videoSwapFor(fingerprint: String): Boolean? = if (probeFingerprint == fingerprint && fingerprint.isNotEmpty()) probeSwaps else null
+
+    @Synchronized
+    fun setVideoSwap(fingerprint: String, swaps: Boolean) { probeFingerprint = fingerprint; probeSwaps = swaps; save() }
+
+    @Synchronized
+    fun setVideoFix(value: VideoFix) { videoFixState = value; save() }
+
     /** The selected preset with intensity and then the advanced overrides applied: what the engine runs. */
     @Synchronized
     fun effectivePreset(): Preset = tuningState.apply(intensityState.apply(Presets.byId(selectedPreset)))
@@ -124,6 +141,7 @@ class Settings(private val store: KeyValueStore) {
         stopActionState = StopAction.DEFAULT
         blackActionState = BlackAction.DEFAULT
         startOnWakeState = false
+        videoFixState = VideoFix.DEFAULT
         save()
     }
 
@@ -289,6 +307,9 @@ class Settings(private val store: KeyValueStore) {
             .put("stopAction", stopActionState.id)
             .put("blackAction", blackActionState.id)
             .put("startOnWake", startOnWakeState)
+            .put("videoFix", videoFixState.id)
+            .put("probeFingerprint", probeFingerprint)
+            .put("probeSwaps", probeSwaps)
     }
 
     private fun load() {
@@ -342,6 +363,9 @@ class Settings(private val store: KeyValueStore) {
         stopActionState = StopAction.byId(root.optString("stopAction", ""))
         blackActionState = BlackAction.byId(root.optString("blackAction", ""))
         startOnWakeState = root.optBoolean("startOnWake", false)
+        videoFixState = VideoFix.byId(root.optString("videoFix", ""))
+        probeFingerprint = root.optString("probeFingerprint", "")
+        probeSwaps = root.optBoolean("probeSwaps", false)
         root.optJSONObject("tuning")?.let { t ->
             // only values offered by the settings screen are accepted, so a corrupt file cannot set wild values
             fun f(key: String, options: List<Float?>) = t.optDouble(key).takeIf { !it.isNaN() }?.toFloat()

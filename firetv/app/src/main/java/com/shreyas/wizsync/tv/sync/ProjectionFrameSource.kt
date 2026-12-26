@@ -20,14 +20,18 @@ class ProjectionFrameSource(
     private val callback: MediaProjection.Callback,
     private val width: Int = 96,
     private val height: Int = 54,
+    /** Size, pixel format and flags of the mirror itself; frames are sampled down to [width] x [height]. */
+    private val capture: CaptureConfig = CaptureConfig(width, height),
 ) : FrameSource, Closeable {
 
     @Volatile private var latest: Frame? = null
     private val buffers = arrayOf(IntArray(width * height), IntArray(width * height))
+    private val cw = capture.width
+    private val ch = capture.height
     private var next = 0
 
     private val thread = HandlerThread("wizsync-capture").also { it.start() }
-    private val reader: ImageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+    private val reader: ImageReader = ImageReader.newInstance(cw, ch, capture.format, 2)
     private var display: VirtualDisplay? = null
     private var closed = false
 
@@ -36,8 +40,8 @@ class ProjectionFrameSource(
             reader.setOnImageAvailableListener({ r -> onImage(r) }, Handler(thread.looper))
             projection.registerCallback(callback, Handler(Looper.getMainLooper()))
             display = projection.createVirtualDisplay(
-                "wizsync", width, height, 160,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                "wizsync", cw, ch, capture.dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR or capture.flags,
                 reader.surface, null, null,
             )
             if (display == null) throw IllegalStateException("createVirtualDisplay returned null")
@@ -59,7 +63,8 @@ class ProjectionFrameSource(
             val plane = image.planes[0]
             val into = buffers[next]
             next = next xor 1
-            latest = RgbaDecoder.decode(plane.buffer, width, height, plane.rowStride, plane.pixelStride, into)
+            latest = if (cw == width && ch == height && capture.format != PixelFormat.RGB_565) RgbaDecoder.decode(plane.buffer, width, height, plane.rowStride, plane.pixelStride, into)
+            else RgbaDecoder.sample(plane.buffer, cw, ch, plane.rowStride, plane.pixelStride, capture.format == PixelFormat.RGB_565, width, height, into)
         } finally {
             image.close()
         }
@@ -75,5 +80,23 @@ class ProjectionFrameSource(
         thread.quitSafely()
         if (Thread.currentThread() !== thread) thread.join(500)
         reader.close()
+    }
+}
+
+/** How the screen is mirrored for capture (debug experiments; the default is the plain 96x54 RGBA mirror). */
+data class CaptureConfig(
+    val width: Int,
+    val height: Int,
+    val format: Int = PixelFormat.RGBA_8888,
+    val dpi: Int = 160,
+    val flags: Int = 0,
+) {
+    companion object {
+        /** "W H [format] [dpi] [flags]", e.g. "1920 1080 1 320 0". */
+        fun parse(text: String, fallback: CaptureConfig): CaptureConfig {
+            val v = text.trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
+            if (v.size < 2) return fallback
+            return CaptureConfig(v[0], v[1], v.getOrElse(2) { fallback.format }, v.getOrElse(3) { fallback.dpi }, v.getOrElse(4) { 0 })
+        }
     }
 }
