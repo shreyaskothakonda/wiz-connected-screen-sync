@@ -133,7 +133,12 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
             val target: FloatArray?   // OKLab target colour, null for white
             var targetKelvin = 0
             if (colourful && scores[peak] > 0f) {
-                target = toLab(vivid(clusterColour(peak), preset.saturation, dark))
+                // soothing: the light may be a little more saturated than the zone as a whole, not a lot more
+                // (a small red sign in a grey street should tint the room, not paint it red)
+                var tw = neutralW; var tr = neutralR; var tg = neutralG; var tb = neutralB
+                for (i in 0 until BINS) { tw += hist[i]; tr += histR[i]; tg += histG[i]; tb += histB[i] }
+                val meanSat = if (tw > 0f) satOf(gam(tr / tw), gam(tg / tw), gam(tb / tw)) else 1f
+                target = toLab(vivid(clusterColour(peak), preset.saturation, dark, cap = meanSat + SAT_MARGIN))
             } else {
                 val n = if (neutralW > 0f) floatArrayOf(gam(neutralR / neutralW), gam(neutralG / neutralW), gam(neutralB / neutralW)) else floatArrayOf(0f, 0f, 0f)
                 val tint = tintOf(n[0], n[1], n[2])
@@ -301,13 +306,18 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
         }
 
         /** Applies the preset's saturation factor (1 = as graded), with a low floor so a tint still reads as colour (higher in the dark). */
-        fun vivid(c: Rgb, boost: Float, dark: Boolean): Rgb {
+        fun satOf(r: Float, g: Float, b: Float): Float { val mx = maxOf(r, g, b); return if (mx <= 0f) 0f else (mx - minOf(r, g, b)) / mx }
+
+        /** How much more saturated than the zone's overall colour the light may be. */
+        const val SAT_MARGIN = 0.12f
+
+        fun vivid(c: Rgb, boost: Float, dark: Boolean, cap: Float = 1f): Rgb {
             val mx = maxOf(c[0], c[1], c[2])
             if (mx <= 0f) return floatArrayOf(255f, 255f, 255f)
             val mn = minOf(c[0], c[1], c[2])
             val sat = (mx - mn) / mx
             // never more saturated than the screen looks (times the preset's factor): a near-grey stays near white
-            val target = (sat * boost).coerceIn(0f, 1f)
+            val target = (sat * boost).coerceIn(0f, cap.coerceIn(0f, 1f))
             val h = hueOf(c[0].roundToInt(), c[1].roundToInt(), c[2].roundToInt())
             val out = ColorMath.hsvToRgb(h, target, 1f)
             return floatArrayOf(out[0] * 255f, out[1] * 255f, out[2] * 255f)

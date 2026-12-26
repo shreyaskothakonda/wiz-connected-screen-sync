@@ -139,9 +139,9 @@ class VibeTest {
         val t = VibeTracker { clock.ns }
         val last = feed(t, clock, mix(0.6f to 0x141E46, 0.3f to 0xC84D3C, 0.1f to 0xC7CB7D), 3f).last()
         assertFalse(last.isWhite)
-        assertTrue("expected the stage's red, got $last", last.r == 255 && last.b < 110 && last.g < 110)
+        assertTrue("expected the stage's red, got $last", last.r == 255 && last.b < 120 && last.g < 120)
         val sent = BulbResponse.TUYA.drive(last)
-        assertTrue("expected red on the bulb, got $sent", sent.r == 255 && sent.g < 80 && sent.b < 20)
+        assertTrue("expected red on the bulb, got $sent", sent.r == 255 && sent.g < 100 && sent.b < 25)
     }
 
     @Test fun `film colour is sent as graded with no boost`() {
