@@ -173,6 +173,7 @@ class SyncService : Service() {
                 val rx = object : android.content.BroadcastReceiver() {
                     override fun onReceive(c: Context, i: Intent) {
                         val ip = i.getStringExtra("ip") ?: return
+                        if (App.settings.bulbs.none { it.ip == ip }) return // only this setup's own bulbs
                         val cmd = i.getStringExtra("cmd") ?: return
                         if (cmd == "release") { eng.muted.remove(ip); Log.i(TAG, "debug release $ip"); return }
                         val v = cmd.split(",").mapNotNull { it.trim().toIntOrNull() }
@@ -182,7 +183,8 @@ class SyncService : Service() {
                         Log.i(TAG, "debug send $ip $cmd")
                     }
                 }
-                registerReceiver(rx, IntentFilter("com.shreyas.wizsync.tv.DEBUG_SEND"))
+                // only senders holding DUMP (the adb shell) get through, not other apps
+                registerReceiver(rx, IntentFilter("com.shreyas.wizsync.tv.DEBUG_SEND"), android.Manifest.permission.DUMP, null)
                 cur.debugRx = rx
             }
             cur.engine = eng
