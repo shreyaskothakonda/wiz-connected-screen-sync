@@ -43,6 +43,8 @@ class SyncEngine(
     private val pipelines = HashMap<Zone, Pipeline>()
     private val lastCmdByZone = HashMap<Zone, BulbCommand>()
     private val lastSentByIp = HashMap<String, BulbCommand>()
+    /** When each bulb was last sent a colour, so a still picture is re-sent now and then (UDP can drop a packet). */
+    private val lastSendNs = HashMap<String, Long>()
     private var shownCmd: BulbCommand? = null
     private var lastDriftNs = -1L
     private var previousEnabled: Set<String> = emptySet()
@@ -99,6 +101,7 @@ class SyncEngine(
     @Synchronized
     fun forget(ip: String) {
         lastSentByIp.remove(ip)
+        lastSendNs.remove(ip)
     }
 
     /**
@@ -168,8 +171,10 @@ class SyncEngine(
         }
         for (b in bulbs) {
             if (b.ip in muted) continue
-            // the pipeline's dead-band only knows its own history; re-sync any bulb that shows something else
-            val toSend = fresh[b.zone] ?: lastCmdByZone[b.zone]?.takeIf { lastSentByIp[b.ip] != it }
+            // the pipeline's dead-band only knows its own history; re-sync any bulb that shows something else, and
+            // re-send a still colour every second: a lost packet after a cut would otherwise leave the old colour on
+            val due = nowNs - (lastSendNs[b.ip] ?: nowNs) >= RESEND_EVERY_NS
+            val toSend = fresh[b.zone] ?: lastCmdByZone[b.zone]?.takeIf { due || lastSentByIp[b.ip] != it }
             if (toSend != null) sendTo(b.ip, toSend)
         }
         pingIfDue(enabled, nowNs)
@@ -192,6 +197,7 @@ class SyncEngine(
             // an unhealthy address is skipped: the bulb is not there (it may have moved and another device may be)
             if (ip !in muted && ip !in unhealthySet) sink.send(ip, WARM_WHITE)
             lastSentByIp.remove(ip)
+            lastSendNs.remove(ip)
             unhealthySet.remove(ip)
             missStreak.remove(ip)
             sendCounts.remove(ip)
@@ -297,6 +303,7 @@ class SyncEngine(
     private fun sendTo(ip: String, cmd: BulbCommand) {
         sink.send(ip, cmd)
         lastSentByIp[ip] = cmd
+        lastSendNs[ip] = lastTickNs
         val n = (sendCounts[ip] ?: 0) + 1
         sendCounts[ip] = n
         if (n % PING_EVERY_SENDS == 0) {
@@ -319,6 +326,7 @@ class SyncEngine(
 
     private companion object {
         const val ONE_SECOND_NS = 1_000_000_000L
+        const val RESEND_EVERY_NS = ONE_SECOND_NS
         const val NO_PICTURE_HOLD_NS = 5 * ONE_SECOND_NS
         const val PING_EVERY_NS = 3_000_000_000L
         const val FADE_NS = 500_000_000f

@@ -91,7 +91,9 @@ class SyncEngineTest {
         assertEquals(1, sink.sent.size)
         var t = 0L
         while (t < 3_500_000_000L) { t += 33_000_000L; e.tick(t) }
-        assertEquals(1, sink.sent.size) // dead-band suppressed every send
+        // the dead-band stops every new send; only the once-a-second re-send of the same colour goes out (t = 1.0x, 2.0x, 3.0x s)
+        assertEquals(4, sink.sent.size)
+        assertEquals(1, sink.sent.map { it.second }.toSet().size)
         assertTrue(pings >= 1)
     }
 
@@ -301,5 +303,26 @@ class SyncEngineTest {
         assertFalse(ColorMath.isNoPicture(solid(20, 20, 20)))
         val px = IntArray(16) { 0 }; px[3] = 0xFFFFFF
         assertFalse(ColorMath.isNoPicture(Frame(4, 4, px))) // one lit pixel in 16 is a picture
+    }
+
+    @Test fun `a still picture is sent once and then re-sent every second`() {
+        val src = FakeSource(); val sink = FakeSink(); val (e, _) = engine(src, sink, "1.1.1.1", "1.1.1.2")
+        src.frame = solid(200, 0, 0)
+        var t = 0L
+        while (t <= 3_050_000_000L) { e.tick(t); t += 50_000_000L }
+        for (ip in listOf("1.1.1.1", "1.1.1.2")) {
+            val sends = sink.sent.filter { it.first == ip }
+            assertEquals("sends to $ip", 4, sends.size) // at 0, 1, 2 and 3 s
+            assertEquals(1, sends.map { it.second }.toSet().size)
+        }
+    }
+
+    @Test fun `a muted bulb gets no re-sends`() {
+        val src = FakeSource(); val sink = FakeSink(); val (e, _) = engine(src, sink, "1.1.1.1", "1.1.1.2")
+        e.muted += "1.1.1.2"; src.frame = solid(0, 0, 200)
+        var t = 0L
+        while (t <= 3_050_000_000L) { e.tick(t); t += 50_000_000L }
+        assertTrue(sink.sent.none { it.first == "1.1.1.2" })
+        assertEquals(4, sink.sent.count { it.first == "1.1.1.1" })
     }
 }
