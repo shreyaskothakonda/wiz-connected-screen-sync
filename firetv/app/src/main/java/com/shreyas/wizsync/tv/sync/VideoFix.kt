@@ -57,3 +57,13 @@ object VideoProbe {
 
     fun knownToSwap(model: String): Boolean? = if (model in KNOWN) true else null
 }
+
+/** Reads the self-test: the red clip captured as blue means this build swaps; null when the capture is unclear. */
+fun VideoProbe.decide(avg: Rgb): Boolean? {
+    val r = avg[0]; val b = avg[2]
+    return when {
+        b > 150f && b > 2.5f * r -> true
+        r > 150f && r > 2.5f * b -> false
+        else -> null
+    }
+}

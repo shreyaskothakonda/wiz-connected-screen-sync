@@ -49,4 +49,10 @@ class VideoFixTest {
         val c = sent.last()
         assertTrue("got $c", c.r > 200 && c.b < 60)
     }
+
+    @Test fun `probe reads red as no swap and blue as swap`() {
+        assertEquals(true, VideoProbe.decide(floatArrayOf(12f, 31f, 255f)))
+        assertEquals(false, VideoProbe.decide(floatArrayOf(255f, 31f, 12f)))
+        assertEquals(null, VideoProbe.decide(floatArrayOf(23f, 27f, 30f)))
+    }
 }

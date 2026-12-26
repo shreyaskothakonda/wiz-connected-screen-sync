@@ -20,7 +20,7 @@ class SettingsDialog(
     private val settings: Settings,
     private val onChanged: () -> Unit,
 ) {
-    private enum class Row { SMOOTHING, SATURATION, LEAD, RATE, STOP, BLACK, WAKE, RESET }
+    private enum class Row { SMOOTHING, SATURATION, LEAD, RATE, STOP, BLACK, WAKE, VIDEO, RESET }
 
     fun show() {
         val rows = Row.entries
@@ -54,6 +54,7 @@ class SettingsDialog(
             Row.STOP -> settings.setStopAction(StopAction.entries.let { it[(settings.stopAction.ordinal + 1) % it.size] })
             Row.BLACK -> settings.setBlackAction(BlackAction.entries.let { it[(settings.blackAction.ordinal + 1) % it.size] })
             Row.WAKE -> settings.setStartOnWake(!settings.startOnWake)
+            Row.VIDEO -> settings.setVideoFix(settings.videoFix.next())
             Row.RESET -> settings.resetAdvanced()
         }
     }
@@ -72,6 +73,7 @@ class SettingsDialog(
             activity.getString(R.string.set_stop, settings.stopAction.label),
             activity.getString(R.string.set_black, settings.blackAction.label),
             activity.getString(R.string.set_wake, activity.getString(if (settings.startOnWake) R.string.on else R.string.off)),
+            activity.getString(R.string.set_video, settings.videoFix.label),
             activity.getString(R.string.set_reset),
         )
     }

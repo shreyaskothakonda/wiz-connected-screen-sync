@@ -56,10 +56,25 @@ class MainActivity : AppCompatActivity() {
 
     private val running: Boolean get() = state is SyncState.Syncing || state is SyncState.PausedNoPicture
 
+    private var probing = false
+
     private val listener: (SyncState) -> Unit = { s ->
         if (s != state) notice = null
         state = s
         render()
+        if (s is SyncState.Syncing) maybeProbeVideo()
+    }
+
+    /** Runs the video-capture self-test once per Fire OS build, the first time sync is running with the app open. */
+    private fun maybeProbeVideo() {
+        val fp = android.os.Build.FINGERPRINT
+        if (probing || App.settings.videoSwapFor(fp) != null || App.settings.videoFix != com.shreyas.wizsync.tv.sync.VideoFix.AUTO) return
+        val engine = binder?.engine ?: return
+        probing = true
+        VideoProbeDialog.run(this, { engine.source.latest() }) { result ->
+            if (result != null) App.settings.setVideoSwap(fp, result)
+            android.util.Log.i("WIZSYNC", "video probe: ${result ?: "unclear"}")
+        }
     }
 
     private val connection = object : ServiceConnection {

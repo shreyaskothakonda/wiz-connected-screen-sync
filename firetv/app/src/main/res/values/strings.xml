@@ -71,6 +71,8 @@
     <string name="set_rate">Updates per second: %1$s</string>
     <string name="set_stop">When I press Stop: %1$s</string>
     <string name="set_black">When the picture is black: %1$s</string>
+    <string name="set_video">Fix swapped video colours: %1$s</string>
+    <string name="probe_title">Checking how this Fire TV captures video (2 seconds)</string>
     <string name="set_wake">Start again when the TV wakes: %1$s</string>
     <string name="set_reset">Reset all to defaults</string>
     <string name="from_preset">Preset (%1$s)</string>
