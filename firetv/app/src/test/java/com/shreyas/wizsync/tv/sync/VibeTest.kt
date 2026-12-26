@@ -133,4 +133,22 @@ class VibeTest {
         assertTrue(last.isWhite)
         assertEquals(1, last.dimming)
     }
+
+    @Test fun `red stage under a dark blue sky is red`() {
+        val clock = FakeClock()
+        val t = VibeTracker { clock.ns }
+        val last = feed(t, clock, mix(0.6f to 0x141E46, 0.3f to 0xC84D3C, 0.1f to 0xC7CB7D), 3f).last()
+        assertFalse(last.isWhite)
+        assertTrue("expected red, got $last", last.r == 255 && last.b < 80 && last.g < 80)
+    }
+
+    @Test fun `film colour is sent in linear light with no boost`() {
+        val clock = FakeClock()
+        val t = VibeTracker { clock.ns }
+        val last = feed(t, clock, mix(1f to 0xC87850), 3f).last()
+        val want = VibeTracker.toBulb(floatArrayOf(200f, 120f, 80f))
+        assertEquals(want[0], last.r.toFloat(), 3f)
+        assertEquals(want[1], last.g.toFloat(), 3f)
+        assertEquals(want[2], last.b.toFloat(), 3f)
+    }
 }

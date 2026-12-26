@@ -1,7 +1,10 @@
 package com.shreyas.wizsync.tv.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Path
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
@@ -9,10 +12,13 @@ import android.view.KeyEvent
 import android.view.View
 import androidx.core.content.ContextCompat
 import com.shreyas.wizsync.tv.R
+import com.shreyas.wizsync.tv.sync.PlacementGradient
 import com.shreyas.wizsync.tv.sync.Zone
 
 /**
- * A drawing of the TV screen at its real shape (from its resolution) with the part of it each bulb follows.
+ * A drawing of the TV screen at its real shape (from its resolution) with the part of it each bulb follows. The screen
+ * is filled with the [PlacementGradient], the same colours the bulb being placed shows, so the lamp's colour tells
+ * where its box sits.
  * The D-pad moves [zone] in steps of [STEP]; Select calls [onSelect]. Down on the bottom edge leaves the map so
  * the dialog's buttons can be reached.
  */
@@ -35,21 +41,31 @@ class ScreenMapView(
         }
 
     private val dp = resources.displayMetrics.density
-    private val accent = ContextCompat.getColor(context, R.color.wiz_accent)
-    private val screenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ContextCompat.getColor(context, R.color.wiz_background) }
+    private val aspect = screenW.toFloat() / screenH
+    /** The gradient, small and drawn filtered; fully opaque so it matches the bulb. */
+    private val gradient: Bitmap = Bitmap.createBitmap(GRAD_W, GRAD_H, Bitmap.Config.ARGB_8888).apply {
+        val px = IntArray(GRAD_W * GRAD_H) { i ->
+            val x = (i % GRAD_W + 0.5f) / GRAD_W; val y = (i / GRAD_W + 0.5f) / GRAD_H
+            PlacementGradient.colorAt(x, y, aspect) or 0xFF000000.toInt()
+        }
+        setPixels(px, 0, GRAD_W, 0, 0, GRAD_W, GRAD_H)
+    }
+    private val gradPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val clip = Path()
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 2 * dp; color = ContextCompat.getColor(context, R.color.wiz_border)
     }
-    private val gridPaint = Paint().apply {
-        style = Paint.Style.STROKE; strokeWidth = 1 * dp; color = ContextCompat.getColor(context, R.color.wiz_border)
-        pathEffect = DashPathEffect(floatArrayOf(4 * dp, 6 * dp), 0f)
-    }
     private val otherPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = 2 * dp; color = ContextCompat.getColor(context, R.color.wiz_text_dim)
+        style = Paint.Style.STROKE; strokeWidth = 2 * dp; color = Color.argb(200, 0, 0, 0)
+        pathEffect = DashPathEffect(floatArrayOf(6 * dp, 4 * dp), 0f)
     }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent; alpha = 70 }
-    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * dp; color = accent }
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ContextCompat.getColor(context, R.color.wiz_text); textSize = 16 * dp }
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 6 * dp; color = Color.argb(153, 0, 0, 0) }
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * dp; color = Color.WHITE }
+    private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 0, 0, 0) }
+    private val swatchPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val swatchEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * dp; color = Color.WHITE }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 16 * dp }
+    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 13 * dp }
     private val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ContextCompat.getColor(context, R.color.wiz_text_muted); textSize = 13 * dp }
 
     init {
@@ -74,25 +90,40 @@ class ScreenMapView(
 
     private fun RectF.part(z: Zone) = RectF(left + z.x0 * width(), top + z.y0 * height(), left + z.x1 * width(), top + z.y1 * height())
 
+    /** [label] in white on a dark rounded pill with its text baseline at ([x], [y]); returns the pill's right edge. */
+    private fun Canvas.pill(label: String, x: Float, y: Float, paint: Paint, extraRight: Float = 0f): Float {
+        val padH = 6 * dp; val padV = 4 * dp
+        val w = paint.measureText(label)
+        val rect = RectF(x - padH, y + paint.ascent() - padV, x + w + padH + extraRight, y + paint.descent() + padV)
+        drawRoundRect(rect, rect.height() / 2, rect.height() / 2, pillPaint)
+        drawText(label, x, y, paint)
+        return x + w
+    }
+
     override fun onDraw(canvas: Canvas) {
         val s = screenRect()
         canvas.drawText("Your TV screen · $screenW × $screenH", s.left, s.top - 8 * dp, muted)
-        canvas.drawRoundRect(s, 6 * dp, 6 * dp, screenPaint)
-        for (i in 1 until 3) {
-            canvas.drawLine(s.left + s.width() * i / 3, s.top, s.left + s.width() * i / 3, s.bottom, gridPaint)
-            canvas.drawLine(s.left, s.top + s.height() * i / 3, s.right, s.top + s.height() * i / 3, gridPaint)
-        }
+        canvas.save()
+        clip.reset(); clip.addRoundRect(s, 6 * dp, 6 * dp, Path.Direction.CW)
+        canvas.clipPath(clip)
+        canvas.drawBitmap(gradient, null, s, gradPaint)
+        canvas.restore()
         val inset = 4 * dp
         for ((name, z) in others) {
             val r = s.part(z).apply { inset(inset, inset) }
             canvas.drawRoundRect(r, 4 * dp, 4 * dp, otherPaint)
-            canvas.drawText(name, r.left + 6 * dp, r.bottom - 6 * dp, muted)
+            canvas.pill(name, r.left + 10 * dp, r.bottom - 10 * dp, small)
         }
         val r = s.part(zone).apply { inset(inset / 2, inset / 2) }
-        canvas.drawRoundRect(r, 4 * dp, 4 * dp, fillPaint)
+        canvas.drawRoundRect(r, 4 * dp, 4 * dp, shadowPaint)
         canvas.drawRoundRect(r, 4 * dp, 4 * dp, boxPaint.apply { alpha = if (isFocused) 255 else 150 })
-        canvas.drawText(bulbName, r.left + 8 * dp, r.top + 22 * dp, text)
-        canvas.drawText(zone.label, r.left + 8 * dp, r.top + 40 * dp, muted)
+        val sw = 12 * dp
+        val nameEnd = canvas.pill(bulbName, r.left + 12 * dp, r.top + 24 * dp, text, extraRight = sw + 6 * dp)
+        swatchPaint.color = PlacementGradient.colorFor(zone, aspect) or 0xFF000000.toInt()
+        val cy = r.top + 24 * dp + (text.ascent() + text.descent()) / 2
+        canvas.drawCircle(nameEnd + 6 * dp + sw / 2, cy, sw / 2, swatchPaint)
+        canvas.drawCircle(nameEnd + 6 * dp + sw / 2, cy, sw / 2, swatchEdge)
+        canvas.pill(zone.label, r.left + 12 * dp, r.top + 48 * dp, small)
         canvas.drawRoundRect(s, 6 * dp, 6 * dp, edgePaint)
     }
 
@@ -124,5 +155,7 @@ class ScreenMapView(
     companion object {
         /** One twelfth: thirds and halves both land on it. */
         const val STEP = 1f / 12f
+        private const val GRAD_W = 64
+        private const val GRAD_H = 36
     }
 }

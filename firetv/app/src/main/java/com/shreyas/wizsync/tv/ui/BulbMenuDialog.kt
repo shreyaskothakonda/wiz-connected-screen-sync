@@ -95,11 +95,13 @@ class BulbMenuDialog(
         }
         val others = settings.bulbs.filter { it.mac != bulb.mac && it.enabled && !it.zone.isFull }.map { it.name to it.zone }
         val original = bulb.zone
+        val aspect = maxOf(metrics.widthPixels, metrics.heightPixels).toFloat() / minOf(metrics.widthPixels, metrics.heightPixels)
+        val preview = PlacementPreview(bulb.ip, engine(), aspect)
         lateinit var dialog: AlertDialog
         val map = ScreenMapView(
             activity, maxOf(metrics.widthPixels, metrics.heightPixels), minOf(metrics.widthPixels, metrics.heightPixels),
             bulb.name, others, original,
-            onMove = { settings.setZone(bulb.mac, it) }, // the bulb follows its new spot straight away while syncing
+            onMove = { settings.setZone(bulb.mac, it); preview.show(it) }, // the bulb shows the gradient colour under its box
             onSelect = { dialog.dismiss(); onChanged() },
         )
         val pad = (24 * activity.resources.displayMetrics.density).toInt()
@@ -119,7 +121,9 @@ class BulbMenuDialog(
                 onChanged()
             }
             .create()
+        dialog.setOnDismissListener { preview.stop() }
         dialog.setOnShowListener {
+            preview.start(map.zone)
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 val z = map.zone
                 val w = z.x1 - z.x0

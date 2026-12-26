@@ -27,7 +27,7 @@ class PipelineTest {
 
         assertEquals(Mode.VIBE, Presets.MOVIE.mode)
         assertEquals(0.45f, Presets.MOVIE.smoothing)
-        assertEquals(1.4f, Presets.MOVIE.saturation)
+        assertEquals(1f, Presets.MOVIE.saturation)
         assertEquals(BrightnessMode.FOLLOW, Presets.MOVIE.brightnessMode)
         assertEquals(100, Presets.MOVIE.defaultBrightness)
         assertEquals(0, Presets.MOVIE.leadMs)

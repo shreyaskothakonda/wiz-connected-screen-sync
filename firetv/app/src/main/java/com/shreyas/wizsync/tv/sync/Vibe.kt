@@ -16,12 +16,15 @@ import kotlin.math.roundToInt
  *
  * This tracker keeps a memory of the scene instead of a single frame:
  *
- * 1. **Palette, not average.** Every frame adds its pixels to a 24-bin hue histogram, weighted by area, a little by
- *    brightness, and by how colourful each pixel is. Near-neutral pixels go to a separate neutral pool. The histogram
+ * 1. **Palette, not average.** Every frame adds its pixels to a 24-bin hue histogram, weighted by area, by how bright
+ *    the pixel looks (dim backgrounds count far less than lit subjects) and by how colourful it is. Colours are summed
+ *    in linear light, the way light actually mixes, not as gamma-coded screen values. Near-neutral pixels go to a separate neutral pool. The histogram
  *    decays over about two seconds, so it describes the last few seconds of the scene, not the last frame.
  * 2. **The scene's hue.** The biggest hue cluster (peak bin plus neighbours) is the vibe. A different cluster has to beat
  *    it clearly before the bulbs change hue, so a teal-and-orange grade doesn't flip back and forth. The colour is the
- *    real average colour of that cluster's pixels, so it keeps the film's own shade.
+ *    real average colour of that cluster's pixels, so it keeps the film's own shade: the preset's
+ *    saturation is applied as graded (Movie uses 1, no boost), with only a low floor so a faint tint still reads as
+ *    colour. The result is converted back to linear light for the bulbs' LEDs ([toBulb]).
  * 3. **White only for really neutral, lit scenes.** White light is used when the colourful share of the scene is
  *    small and the scene is not dark (snow, an overcast street, a white room). A dark scene with any tint (night, a
  *    blue-lit room) stays coloured, saturated enough to read as colour, and dim. A dark scene with no tint at all
@@ -132,12 +135,13 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
             if (colourful && scores[peak] > 0f) {
                 target = toLab(vivid(clusterColour(peak), preset.saturation, dark))
             } else {
-                val tint = tintOf(neutralR, neutralG, neutralB)
+                val n = if (neutralW > 0f) floatArrayOf(gam(neutralR / neutralW), gam(neutralG / neutralW), gam(neutralB / neutralW)) else floatArrayOf(0f, 0f, 0f)
+                val tint = tintOf(n[0], n[1], n[2])
                 if (dark && tint != null) {
                     target = toLab(vivid(tint, preset.saturation, dark = true))
                 } else {
                     target = null
-                    targetKelvin = if (dark) DARK_WHITE_KELVIN else ColorMath.whiteKelvin(floatArrayOf(neutralR, neutralG, neutralB))
+                    targetKelvin = if (dark) DARK_WHITE_KELVIN else ColorMath.whiteKelvin(n)
                 }
             }
 
@@ -164,11 +168,11 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
         dim = if (dim < 0f) dimTarget else dim + (dimTarget - dim) * (1f - exp(-dt / dTau))
 
         val rgb = if (white) floatArrayOf(255f, 255f, 255f) else fromLab(lab!!)
-        val mx = maxOf(rgb[0], rgb[1], rgb[2], 1f)
+        val led = toBulb(rgb)
         return BulbCommand(
-            r = (rgb[0] * 255f / mx).roundToInt().coerceIn(0, 255),
-            g = (rgb[1] * 255f / mx).roundToInt().coerceIn(0, 255),
-            b = (rgb[2] * 255f / mx).roundToInt().coerceIn(0, 255),
+            r = led[0].roundToInt().coerceIn(0, 255),
+            g = led[1].roundToInt().coerceIn(0, 255),
+            b = led[2].roundToInt().coerceIn(0, 255),
             dimming = dim.roundToInt().coerceIn(if (white) ColorMath.BLACK_DIMMING else 10, 100),
             kelvin = if (white) (kelvin / 50f).roundToInt() * 50 else 0,
         )
@@ -186,7 +190,7 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
             val k = (i + d + BINS) % BINS
             w += hist[k]; r += histR[k]; g += histG[k]; b += histB[k]
         }
-        return if (w > 0f) floatArrayOf(r / w, g / w, b / w) else floatArrayOf(0f, 0f, 0f)
+        return if (w > 0f) floatArrayOf(gam(r / w), gam(g / w), gam(b / w)) else floatArrayOf(0f, 0f, 0f)
     }
 
     data class Stats(
@@ -224,8 +228,10 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
         const val BLACK_LUMA = 0.02f
         /** Time constant of the fade down on black. */
         const val BLACK_FADE_S = 0.25f
-        const val MIN_SAT = 0.35f
-        const val DARK_MIN_SAT = 0.6f
+        const val MIN_SAT = 0.15f
+        const val DARK_MIN_SAT = 0.35f
+        /** Knee of the pixel weight curve: a dark sky (peak 40 of 255) counts 0.14, a lit wall (120) 0.6, a lamp 0.87. */
+        const val LIT_WEIGHT = 0.15f
 
         fun analyse(f: Frame): Stats {
             val hist = FloatArray(BINS); val hr = FloatArray(BINS); val hg = FloatArray(BINS); val hb = FloatArray(BINS)
@@ -246,15 +252,18 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
                 val mx = maxOf(r, g, b)
                 if (mx < MIN_PIXEL_MAX) continue
                 val sat = (mx - minOf(r, g, b)).toFloat() / mx
-                val weight = 0.3f + 0.7f * mx / 255f
+                // by how bright the pixel looks: dim backgrounds count for less than what is lit
+                val v = mx / 255f
+                val weight = v * v / (v * v + LIT_WEIGHT)
+                val lr = LIN[r]; val lg = LIN[g]; val lb = LIN[b]
                 val colourPart = ((sat - NEUTRAL_SAT) / (FULL_SAT - NEUTRAL_SAT)).coerceIn(0f, 1f)
                 val cw = weight * colourPart
                 val nwp = weight - cw
                 if (cw > 0f) {
                     val bin = (hueOf(r, g, b) * BINS).toInt().coerceIn(0, BINS - 1)
-                    hist[bin] += cw; hr[bin] += cw * r; hg[bin] += cw * g; hb[bin] += cw * b
+                    hist[bin] += cw; hr[bin] += cw * lr; hg[bin] += cw * lg; hb[bin] += cw * lb
                 }
-                nw += nwp; nr += nwp * r; ng += nwp * g; nb += nwp * b
+                nw += nwp; nr += nwp * lr; ng += nwp * lg; nb += nwp * lb
             }
             for (c in 0 until 9) {
                 val n = maxOf(gridN[c], 1) * 255f
@@ -291,7 +300,7 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
             return if (sat >= 0.04f) floatArrayOf(r, g, b) else null
         }
 
-        /** Applies the preset's saturation boost, with a floor so the bulbs read as colour (higher in the dark). */
+        /** Applies the preset's saturation factor (1 = as graded), with a low floor so a tint still reads as colour (higher in the dark). */
         fun vivid(c: Rgb, boost: Float, dark: Boolean): Rgb {
             val mx = maxOf(c[0], c[1], c[2])
             if (mx <= 0f) return floatArrayOf(255f, 255f, 255f)
@@ -310,7 +319,21 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
         }
 
         private fun lin(c: Float): Float { val v = c / 255f; return if (v <= 0.04045f) v / 12.92f else ((v + 0.055f) / 1.055f).pow(2.4f) }
-        private fun gam(v: Float): Float { val c = v.coerceIn(0f, 1f); return 255f * if (c <= 0.0031308f) c * 12.92f else 1.055f * c.pow(1f / 2.4f) - 0.055f }
+        private fun gam(v: Float): Float { val c = v.coerceIn(0f, 1f); return 255f * (if (c <= 0.0031308f) c * 12.92f else 1.055f * c.pow(1f / 2.4f) - 0.055f) }
+
+        /** sRGB value to linear light (0..1); light mixes linearly, so averages are taken in this space. */
+        private val LIN = FloatArray(256) { lin(it.toFloat()) }
+
+        /**
+         * A screen colour as full-brightness bulb values. Screen values are gamma coded; this assumes the bulbs' LEDs
+         * are driven in proportion to the value sent, where unconverted values would look pale and shifted.
+         */
+        fun toBulb(c: Rgb): Rgb {
+            val r = lin(c[0]); val g = lin(c[1]); val b = lin(c[2])
+            val mx = maxOf(r, g, b)
+            if (mx <= 0f) return floatArrayOf(255f, 255f, 255f)
+            return floatArrayOf(r / mx * 255f, g / mx * 255f, b / mx * 255f)
+        }
 
         /** sRGB 0..255 to OKLab. */
         fun toLab(c: Rgb): FloatArray {

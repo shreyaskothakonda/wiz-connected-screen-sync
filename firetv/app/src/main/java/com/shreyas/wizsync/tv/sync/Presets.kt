@@ -31,7 +31,7 @@ object Presets {
         ignoreBlackBars = true,
     )
     val MOVIE = Preset(
-        id = "movie", label = "Movie", mode = Mode.VIBE, smoothing = 0.45f, saturation = 1.4f,
+        id = "movie", label = "Movie", mode = Mode.VIBE, smoothing = 0.45f, saturation = 1f,
         brightnessMode = BrightnessMode.FOLLOW, defaultBrightness = 100, leadMs = 0, rate = 20f,
         ignoreBlackBars = true,
     )

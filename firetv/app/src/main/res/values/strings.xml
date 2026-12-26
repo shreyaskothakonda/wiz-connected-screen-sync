@@ -77,7 +77,7 @@
     <string name="on">On</string>
     <string name="off">Off</string>
     <string name="zone_map_title">Where should %1$s look?</string>
-    <string name="zone_map_hint">Move the box with the arrows. Size switches between a small spot, a quarter and the whole screen. While syncing, the bulb follows as you move.</string>
+    <string name="zone_map_hint">Move the box with the arrows. The bulb blinks, then lights up in the colour under its box, so you can check which lamp is which and where it sits. Size switches between a small spot, a quarter and the whole screen.</string>
     <string name="zone_map_done">Done</string>
     <string name="zone_map_size">Size</string>
 </resources>

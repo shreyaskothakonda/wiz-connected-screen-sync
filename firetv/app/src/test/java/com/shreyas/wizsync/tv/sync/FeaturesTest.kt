@@ -90,9 +90,12 @@ class FeaturesTest {
         val movie = Presets.MOVIE
         assertEquals(movie, Intensity.MODERATE.apply(movie))
         assertTrue(Intensity.SUBTLE.apply(movie).smoothing > movie.smoothing)
-        assertTrue(Intensity.SUBTLE.apply(movie).saturation < movie.saturation)
         assertEquals(0f, Intensity.EXTREME.apply(movie).smoothing)
-        assertTrue(Intensity.EXTREME.apply(movie).saturation > movie.saturation)
+        // Movie sends the film's colour as graded (saturation 1), so intensity only changes its smoothing
+        assertEquals(1f, Intensity.EXTREME.apply(movie).saturation)
+        val gaming = Presets.GAMING
+        assertTrue(Intensity.SUBTLE.apply(gaming).saturation < gaming.saturation)
+        assertTrue(Intensity.EXTREME.apply(gaming).saturation > gaming.saturation)
         assertTrue(Intensity.EXTREME.apply(Presets.PARTY).saturation <= 3f)
     }
 
