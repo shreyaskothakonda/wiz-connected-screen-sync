@@ -55,4 +55,19 @@ class VideoFixTest {
         assertEquals(false, VideoProbe.decide(floatArrayOf(255f, 31f, 12f)))
         assertEquals(null, VideoProbe.decide(floatArrayOf(23f, 27f, 30f)))
     }
+
+    @Test fun `after the sound stops a still picture keeps the fix and a new picture drops it`() {
+        var audio = true
+        val g = VideoSwapGate { audio }
+        val film = Frame(8, 4, IntArray(32) { 0x0C1FFF })
+        val menu = Frame(8, 4, IntArray(32) { 0x303A40 })
+        assertTrue(g.shouldSwap(VideoFix.AUTO, true, 0, film))
+        audio = false
+        assertTrue(g.shouldSwap(VideoFix.AUTO, true, 2 * s, film))   // paused
+        assertTrue(g.shouldSwap(VideoFix.AUTO, true, 60 * s, film))  // still paused
+        assertFalse(g.shouldSwap(VideoFix.AUTO, true, 61 * s, menu)) // home screen
+        assertFalse(g.shouldSwap(VideoFix.AUTO, true, 62 * s, film)) // stays off until sound again
+        audio = true
+        assertTrue(g.shouldSwap(VideoFix.AUTO, true, 70 * s, film))
+    }
 }

@@ -137,7 +137,7 @@ class SyncEngine(
     fun tick(nowNs: Long) {
         if (off) return
         val captured = source.latest() ?: return
-        val frame = if (videoGate?.shouldSwap(settings.videoFix, deviceSwaps(), nowNs) == true) {
+        val frame = if (videoGate?.shouldSwap(settings.videoFix, deviceSwaps(), nowNs, captured) == true) {
             VideoSwapGate.swapped(captured, swapBuf.takeIf { it.size == captured.px.size } ?: IntArray(captured.px.size).also { swapBuf = it })
         } else captured
         lastTickNs = nowNs

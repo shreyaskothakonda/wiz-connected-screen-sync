@@ -27,17 +27,47 @@ enum class VideoFix(val id: String, val label: String) {
 /** Decides per frame whether to swap red and blue back. [audioActive] is polled by the caller (AudioManager). */
 class VideoSwapGate(private val audioActive: () -> Boolean) {
     private var lastAudioNs = Long.MIN_VALUE
+    private var silentGrid: FloatArray? = null // the picture when the sound stopped
+    private var menu = false                    // the picture changed while silent: the player was left
 
-    fun shouldSwap(mode: VideoFix, deviceSwaps: Boolean?, nowNs: Long): Boolean = when (mode) {
+    /**
+     * AUTO: swap while sound plays. When it stops, keep swapping while the picture stays as it was (a paused film),
+     * for up to [VideoFix.HOLD_NS]; as soon as the picture changes with no sound, the player was left for a menu or
+     * the home screen, which are captured right, so stop until sound plays again.
+     */
+    fun shouldSwap(mode: VideoFix, deviceSwaps: Boolean?, nowNs: Long, frame: Frame? = null): Boolean = when (mode) {
         VideoFix.OFF -> false
         VideoFix.ON -> true
         VideoFix.AUTO -> {
-            if (deviceSwaps != true) false else {
-                if (audioActive()) lastAudioNs = nowNs
-                lastAudioNs != Long.MIN_VALUE && nowNs - lastAudioNs <= VideoFix.HOLD_NS
+            if (deviceSwaps != true) false else if (audioActive()) {
+                lastAudioNs = nowNs; silentGrid = null; menu = false; true
+            } else if (lastAudioNs == Long.MIN_VALUE || menu || nowNs - lastAudioNs > VideoFix.HOLD_NS) {
+                false
+            } else {
+                if (frame != null && nowNs - lastAudioNs > SETTLE_NS) {
+                    val g = grid(frame)
+                    val ref = silentGrid
+                    if (ref == null) silentGrid = g
+                    else if (diff(ref, g) > CHANGE) menu = true
+                }
+                !menu
             }
         }
     }
+
+    private fun grid(f: Frame): FloatArray {
+        val out = FloatArray(GW * GH * 3); val n = IntArray(GW * GH)
+        for (y in 0 until f.height) for (x in 0 until f.width) {
+            val c = (y * GH / f.height) * GW + x * GW / f.width
+            val p = f.px[y * f.width + x]
+            out[c * 3] += ((p shr 16) and 0xFF).toFloat(); out[c * 3 + 1] += ((p shr 8) and 0xFF).toFloat(); out[c * 3 + 2] += (p and 0xFF).toFloat()
+            n[c]++
+        }
+        for (i in out.indices) out[i] /= maxOf(1, n[i / 3])
+        return out
+    }
+
+    private fun diff(a: FloatArray, b: FloatArray): Float { var s = 0f; for (i in a.indices) s += kotlin.math.abs(a[i] - b[i]); return s / a.size }
 
     companion object {
         /** The same frame with red and blue exchanged, into [into] (may be the frame's own array). */
@@ -48,6 +78,9 @@ class VideoSwapGate(private val audioActive: () -> Boolean) {
             }
             return Frame(f.width, f.height, into)
         }
+        private const val GW = 8; private const val GH = 4
+        private const val SETTLE_NS = 1_500_000_000L // let the last video frame settle after the sound stops
+        private const val CHANGE = 12f               // mean channel change (0..255) that means a different picture
     }
 }
 
