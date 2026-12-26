@@ -40,6 +40,7 @@ class SyncService : Service() {
         @Volatile var loopThread: Thread? = null
         @Volatile var stopping = false
         @Volatile var receiverRegistered = false
+        @Volatile var debugRx: android.content.BroadcastReceiver? = null
         val shuttingDown = AtomicBoolean(false)
         val released = AtomicBoolean(false)
     }
@@ -166,6 +167,24 @@ class SyncService : Service() {
             eng.onState = { st -> main.post { listeners.forEach { it(st) } } }
             val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
             if (debuggable && java.io.File(filesDir, "trace").exists()) eng.trace = Trace({ Log.i(TAG, it) }, filesDir)
+            if (debuggable) {
+                // debug builds only: drive one bulb directly for calibration (adb shell am broadcast -a ...DEBUG_SEND
+                // --es ip 1.2.3.4 --es cmd "r,g,b,dim[,kelvin]" | "release")
+                val rx = object : android.content.BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) {
+                        val ip = i.getStringExtra("ip") ?: return
+                        val cmd = i.getStringExtra("cmd") ?: return
+                        if (cmd == "release") { eng.muted.remove(ip); Log.i(TAG, "debug release $ip"); return }
+                        val v = cmd.split(",").mapNotNull { it.trim().toIntOrNull() }
+                        if (v.size < 4) return
+                        eng.muted.add(ip)
+                        Thread { try { snk.send(ip, BulbCommand(v[0], v[1], v[2], v[3], v.getOrElse(4) { 0 })) } catch (e: Exception) { Log.w(TAG, "debug send", e) } }.start()
+                        Log.i(TAG, "debug send $ip $cmd")
+                    }
+                }
+                registerReceiver(rx, IntentFilter("com.shreyas.wizsync.tv.DEBUG_SEND"))
+                cur.debugRx = rx
+            }
             cur.engine = eng
             registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
             cur.receiverRegistered = true
@@ -220,6 +239,7 @@ class SyncService : Service() {
             s.receiverRegistered = false
             try { unregisterReceiver(screenOff) } catch (_: IllegalArgumentException) {}
         }
+        s.debugRx?.let { try { unregisterReceiver(it) } catch (_: IllegalArgumentException) {} }
         try { s.source?.close() } catch (e: Exception) { Log.w(TAG, "source.close", e) }
         try { s.projection.stop() } catch (e: Exception) { Log.w(TAG, "projection.stop", e) }
         s.sink?.shutdown()

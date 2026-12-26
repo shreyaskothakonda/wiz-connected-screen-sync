@@ -306,7 +306,8 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
             if (mx <= 0f) return floatArrayOf(255f, 255f, 255f)
             val mn = minOf(c[0], c[1], c[2])
             val sat = (mx - mn) / mx
-            val target = (sat * boost).coerceIn(if (dark) DARK_MIN_SAT else MIN_SAT, 1f)
+            // never more saturated than the screen looks (times the preset's factor): a near-grey stays near white
+            val target = (sat * boost).coerceIn(0f, 1f)
             val h = hueOf(c[0].roundToInt(), c[1].roundToInt(), c[2].roundToInt())
             val out = ColorMath.hsvToRgb(h, target, 1f)
             return floatArrayOf(out[0] * 255f, out[1] * 255f, out[2] * 255f)
@@ -325,11 +326,11 @@ class VibeTracker(val clock: () -> Long = System::nanoTime) {
         private val LIN = FloatArray(256) { lin(it.toFloat()) }
 
         /**
-         * A screen colour as full-brightness bulb values. Screen values are gamma coded; this assumes the bulbs' LEDs
-         * are driven in proportion to the value sent, where unconverted values would look pale and shifted.
+         * A screen colour at full brightness (largest channel 255), still as the screen codes it. How a bulb's LEDs
+         * must be driven to show it is the bulb's business: see [BulbResponse], applied where commands are sent.
          */
         fun toBulb(c: Rgb): Rgb {
-            val r = lin(c[0]); val g = lin(c[1]); val b = lin(c[2])
+            val r = c[0]; val g = c[1]; val b = c[2]
             val mx = maxOf(r, g, b)
             if (mx <= 0f) return floatArrayOf(255f, 255f, 255f)
             return floatArrayOf(r / mx * 255f, g / mx * 255f, b / mx * 255f)

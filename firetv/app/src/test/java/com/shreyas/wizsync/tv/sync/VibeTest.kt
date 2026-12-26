@@ -139,10 +139,12 @@ class VibeTest {
         val t = VibeTracker { clock.ns }
         val last = feed(t, clock, mix(0.6f to 0x141E46, 0.3f to 0xC84D3C, 0.1f to 0xC7CB7D), 3f).last()
         assertFalse(last.isWhite)
-        assertTrue("expected red, got $last", last.r == 255 && last.b < 80 && last.g < 80)
+        assertTrue("expected the stage's red, got $last", last.r == 255 && last.b < 110 && last.g < 110)
+        val sent = BulbResponse.TUYA.drive(last)
+        assertTrue("expected red on the bulb, got $sent", sent.r == 255 && sent.g < 80 && sent.b < 20)
     }
 
-    @Test fun `film colour is sent in linear light with no boost`() {
+    @Test fun `film colour is sent as graded with no boost`() {
         val clock = FakeClock()
         val t = VibeTracker { clock.ns }
         val last = feed(t, clock, mix(1f to 0xC87850), 3f).last()
@@ -150,5 +152,26 @@ class VibeTest {
         assertEquals(want[0], last.r.toFloat(), 3f)
         assertEquals(want[1], last.g.toFloat(), 3f)
         assertEquals(want[2], last.b.toFloat(), 3f)
+    }
+
+    @Test fun `a dark grey-blue menu stays near white, not blue`() {
+        val clock = FakeClock()
+        val t = VibeTracker { clock.ns }
+        val last = feed(t, clock, mix(1f to 0x1B1F22), 3f).last()
+        if (!last.isWhite) {
+            val sat = (maxOf(last.r, last.g, last.b) - minOf(last.r, last.g, last.b)) / 255f
+            assertTrue("too saturated: $last", sat < 0.25f)
+        }
+    }
+
+    @Test fun `bulb response keeps white neutral and tames blue`() {
+        val w = BulbResponse.TUYA.drive(BulbCommand(255, 255, 255, 100))
+        assertEquals(255, w.r); assertEquals(255, w.g); assertTrue("$w", w.b in 140..185)
+        val skin = BulbResponse.TUYA.drive(BulbCommand(255, 191, 153, 100))
+        assertTrue("$skin", skin.b < 60 && skin.g in 150..190)
+        val blue = BulbResponse.TUYA.drive(BulbCommand(0, 0, 255, 50))
+        assertEquals(BulbCommand(0, 0, 255, 50), blue)
+        val k = BulbCommand(255, 255, 255, 40, kelvin = 4000)
+        assertEquals(k, BulbResponse.WIZ.drive(k))
     }
 }

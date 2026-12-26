@@ -11,7 +11,7 @@ class BulbRouter(private val settings: Settings, private val wiz: WizSink, priva
 
     override fun send(ip: String, cmd: BulbCommand) {
         val t = tuyaBulb(ip)
-        if (t != null) tuya.send(t, cmd) else wiz.send(ip, cmd)
+        if (t != null) tuya.send(t, BulbResponse.TUYA.drive(cmd)) else wiz.send(ip, BulbResponse.WIZ.drive(cmd))
     }
 
     override fun setState(ip: String, on: Boolean) {
