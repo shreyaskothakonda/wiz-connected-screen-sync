@@ -86,17 +86,17 @@ class Pipeline(val clock: () -> Long = System::nanoTime) {
             kelvin = kelvin,
         )
 
-        return deadBand(cmd)
+        return deadBand(cmd, if (preset.id == Presets.INSTANT.id) InstantTuning.DEAD_BAND else 2f)
     }
 
     /** Null when [cmd] is close enough to what was last sent that the bulbs needn't change. */
-    private fun deadBand(cmd: BulbCommand): BulbCommand? {
+    private fun deadBand(cmd: BulbCommand, colourBand: Float = 2f): BulbCommand? {
         val last = lastSent
         if (last != null &&
             ColorMath.distance(
                 floatArrayOf(cmd.r.toFloat(), cmd.g.toFloat(), cmd.b.toFloat()),
                 floatArrayOf(last.r.toFloat(), last.g.toFloat(), last.b.toFloat()),
-            ) <= 2f &&
+            ) <= colourBand &&
             abs(cmd.dimming - last.dimming) <= 1 &&
             cmd.isWhite == last.isWhite &&
             abs(cmd.kelvin - last.kelvin) < 150

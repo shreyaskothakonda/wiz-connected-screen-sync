@@ -24,6 +24,8 @@ class BulbRouter(private val settings: Settings, private val wiz: WizSink, priva
         return if (t != null) tuya.healthy(t) else wiz.ping(ip)
     }
 
+    override fun setFast(fast: Boolean) = tuya.setFast(fast)
+
     fun shutdown() {
         wiz.shutdown()
         tuya.shutdown()

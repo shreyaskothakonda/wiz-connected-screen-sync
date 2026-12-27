@@ -166,7 +166,13 @@ class SyncService : Service() {
             )
             eng.onState = { st -> main.post { listeners.forEach { it(st) } } }
             val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-            if (debuggable && java.io.File(filesDir, "trace").exists()) eng.trace = Trace({ Log.i(TAG, it) }, filesDir)
+            if (debuggable && java.io.File(filesDir, "trace").exists()) {
+                eng.trace = Trace({ Log.i(TAG, it) }, filesDir)
+                val lt: (String) -> Unit = { Log.i(TAG, it) }
+                App.wiz.trace = lt
+                com.shreyas.wizsync.tv.tuya.TuyaDevice.trace = lt
+                eng.tuningFile = java.io.File(filesDir, "instant")
+            }
             if (debuggable) {
                 // debug builds only: drive one bulb directly for calibration (adb shell am broadcast -a ...DEBUG_SEND
                 // --es ip 1.2.3.4 --es cmd "r,g,b,dim[,kelvin]" | "release")

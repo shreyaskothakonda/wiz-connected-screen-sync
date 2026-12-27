@@ -1,6 +1,7 @@
 package com.shreyas.wizsync.tv.tuya
 
 import android.util.Log
+import com.shreyas.wizsync.tv.sync.InstantTuning
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -39,6 +40,8 @@ class TuyaDevice(
     @Volatile private var lastTxNs = 0L
     @Volatile private var lastRxNs = 0L
     @Volatile private var lastSendNs = 0L
+    private var lastMode: String? = null
+    private var lastCmd: Cmd? = null
 
     /** Last connection or protocol error, or null while things work. */
     @Volatile var error: String? = null
@@ -87,16 +90,29 @@ class TuyaDevice(
             } ?: continue
             try {
                 val gap = (System.nanoTime() - lastSendNs) / 1_000_000L
-                if (gap < MIN_GAP_MS) Thread.sleep(MIN_GAP_MS - gap)
+                val minGap = if (fast) InstantTuning.tuyaGapMs else MIN_GAP_MS
+                if (gap < minGap) Thread.sleep(minGap - gap)
+                val fresh = socket == null
                 ensureConnected()
+                if (fresh) lastMode = null
+                val mode = if (fast) InstantTuning.tuyaMode else "std"
                 val dps = when (cmd) {
-                    is Cmd.Colour -> TuyaProtocol.colourDps(cmd.r, cmd.g, cmd.b, cmd.dimming)
+                    is Cmd.Colour -> when {
+                        // a repeat of the last colour (the engine re-sends a still colour every second) goes the standard way,
+                        // so a bulb that ignores the shorter payloads still catches up within a second
+                        mode == "std" || lastMode != "colour" || cmd == lastCmd -> TuyaProtocol.colourDps(cmd.r, cmd.g, cmd.b, cmd.dimming)
+                        mode == "jump" -> TuyaProtocol.colourJumpDps(cmd.r, cmd.g, cmd.b, cmd.dimming)
+                        else -> TuyaProtocol.colourOnlyDps(cmd.r, cmd.g, cmd.b, cmd.dimming)
+                    }
                     is Cmd.White -> TuyaProtocol.whiteDps(cmd.kelvin, cmd.dimming)
                     is Cmd.Power -> TuyaProtocol.powerDps(cmd.on)
                 }
                 val (code, body) = TuyaProtocol.controlCommand(version, devId, dps, System.currentTimeMillis() / 1000)
                 write(code, body)
+                lastCmd = cmd
+                lastMode = when (cmd) { is Cmd.Colour -> "colour"; is Cmd.White -> "white"; is Cmd.Power -> if (cmd.on) lastMode else null }
                 lastSendNs = System.nanoTime()
+                trace?.invoke("TW $devId $lastSendNs")
                 error = null
             } catch (e: InterruptedException) {
                 return
@@ -167,6 +183,7 @@ class TuyaDevice(
                 while (!s.isClosed) {
                     readFrame(input)
                     lastRxNs = System.nanoTime()
+                    trace?.invoke("TR $devId $lastRxNs")
                 }
             } catch (_: Exception) {
                 if (socket === s) disconnect()
@@ -182,17 +199,22 @@ class TuyaDevice(
         sessionKey = null
     }
 
-    private companion object {
-        const val TAG = "WIZSYNC"
-        const val CONNECT_TIMEOUT_MS = 2000
-        const val READ_TIMEOUT_MS = 3000
-        const val RETRY_MS = 1000L
-        const val HEARTBEAT_MS = 10_000L
-        const val MIN_GAP_MS = 80L // Tuya bulbs take roughly 10 commands a second
-        const val REPLY_GRACE_NS = 3_000_000_000L
+    /** Instant: pacing and payload from [InstantTuning]. */
+    @Volatile var fast = false
+
+    companion object {
+        /** Debug builds' latency trace: gets "TW id ns" per command written and "TR id ns" per frame the bulb sends back. */
+        @Volatile var trace: ((String) -> Unit)? = null
+        private const val TAG = "WIZSYNC"
+        private const val CONNECT_TIMEOUT_MS = 2000
+        private const val READ_TIMEOUT_MS = 3000
+        private const val RETRY_MS = 1000L
+        private const val HEARTBEAT_MS = 10_000L
+        private const val MIN_GAP_MS = 80L // Tuya bulbs take roughly 10 commands a second
+        private const val REPLY_GRACE_NS = 3_000_000_000L
 
         /** Reads one complete frame from [input] (blocking). */
-        fun readFrame(input: InputStream): ByteArray {
+        internal fun readFrame(input: InputStream): ByteArray {
             val d = input as? DataInputStream ?: DataInputStream(input)
             val head = ByteArray(18)
             d.readFully(head, 0, 16)

@@ -25,7 +25,7 @@ class ProjectionFrameSource(
 ) : FrameSource, Closeable {
 
     @Volatile private var latest: Frame? = null
-    private val buffers = arrayOf(IntArray(width * height), IntArray(width * height))
+    private val buffers = Array(3) { IntArray(width * height) } // three, so a frame the engine is reading is not overwritten
     private val cw = capture.width
     private val ch = capture.height
     private var next = 0
@@ -53,6 +53,15 @@ class ProjectionFrameSource(
 
     override fun latest(): Frame? = latest
 
+    private val signal = Object()
+
+    override fun awaitNewer(after: Frame?, timeoutMs: Long): Frame? {
+        synchronized(signal) {
+            if (latest === after && timeoutMs > 0) signal.wait(timeoutMs)
+        }
+        return latest
+    }
+
     private fun onImage(r: ImageReader) {
         val image = try {
             r.acquireLatestImage()
@@ -62,9 +71,12 @@ class ProjectionFrameSource(
         try {
             val plane = image.planes[0]
             val into = buffers[next]
-            next = next xor 1
-            latest = if (cw == width && ch == height && capture.format != PixelFormat.RGB_565) RgbaDecoder.decode(plane.buffer, width, height, plane.rowStride, plane.pixelStride, into)
+            next = (next + 1) % buffers.size
+            val f = if (cw == width && ch == height && capture.format != PixelFormat.RGB_565) RgbaDecoder.decode(plane.buffer, width, height, plane.rowStride, plane.pixelStride, into)
             else RgbaDecoder.sample(plane.buffer, cw, ch, plane.rowStride, plane.pixelStride, capture.format == PixelFormat.RGB_565, width, height, into)
+            // image.timestamp is when the frame was composed, on the same clock as System.nanoTime
+            latest = Frame(f.width, f.height, f.px, shownNs = image.timestamp, arrivedNs = System.nanoTime())
+            synchronized(signal) { signal.notifyAll() }
         } finally {
             image.close()
         }

@@ -242,6 +242,24 @@ object TuyaProtocol {
         return """{"20":true,"21":"colour","24":"${"%04x%04x%04x".format(h, s, v)}"}"""
     }
 
+    private fun hsvHex(r: Int, g: Int, b: Int, dimming: Int): String {
+        val k = dimming.coerceIn(10, 100) / 100f
+        val hsv = rgbToHsv(r * k, g * k, b * k)
+        val h = (hsv[0] * 360f).roundToInt().coerceIn(0, 360)
+        val s = (hsv[1] * 1000f).roundToInt().coerceIn(0, 1000)
+        val v = (hsv[2] * 1000f).roundToInt().coerceIn(10, 1000)
+        return "%04x%04x%04x".format(h, s, v)
+    }
+
+    /** DP 24 alone, for a bulb already on and in colour mode: a third of the payload of [colourDps]. */
+    fun colourOnlyDps(r: Int, g: Int, b: Int, dimming: Int): String = """{"24":"${hsvHex(r, g, b, dimming)}"}"""
+
+    /**
+     * DP 28 (control_data), Tuya's documented real-time adjustment: a change mode (0 = direct output, 1 = gradient), the
+     * colour as hhhhssssvvvv, then white brightness and temperature (unused here). It is not saved as the bulb's state.
+     */
+    fun colourJumpDps(r: Int, g: Int, b: Int, dimming: Int): String = """{"28":"0${hsvHex(r, g, b, dimming)}00000000"}"""
+
     /**
      * Real white light: white mode, brightness (DP 22, 10..1000, so down to 1%) and colour temperature (DP 23, 0 = 2700 K warm ..
      * 1000 = 6500 K cool).

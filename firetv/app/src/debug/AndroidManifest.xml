@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- debug builds only: a full-screen red/green phase pattern drawn by the UI (not the video plane) for delay tests -->
+        <activity
+            android:name="com.shreyas.wizsync.tv.debug.PhaseActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
+    </application>
+</manifest>

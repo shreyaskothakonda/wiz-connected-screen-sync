@@ -7,4 +7,7 @@ interface BulbSink {
 
     /** True if the bulb replied recently. */
     fun ping(ip: String): Boolean
+
+    /** Instant asks for the fastest send rate a bulb takes; every other preset leaves the default pacing. */
+    fun setFast(fast: Boolean) {}
 }

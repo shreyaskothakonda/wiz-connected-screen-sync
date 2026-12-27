@@ -50,6 +50,19 @@ class SyncEngine(
     private val lastCmdByZone = HashMap<Zone, BulbCommand>()
     private val lastSentByIp = HashMap<String, BulbCommand>()
     private var swapBuf = IntArray(0)
+    private var fastMode = false
+    /** Debug builds: a `files/instant` file whose [InstantTuning] overrides are re-read every second. */
+    @Volatile var tuningFile: java.io.File? = null
+    private var tuningReadNs = 0L
+    private var tuningText: String? = null
+
+    private fun reloadTuning(f: java.io.File) {
+        val t = try { if (f.exists()) f.readText() else "" } catch (_: Exception) { return }
+        if (t == tuningText) return
+        tuningText = t
+        InstantTuning.parse(t)
+        trace?.note("tuning $InstantTuning")
+    }
     /** When each bulb was last sent a colour, so a still picture is re-sent now and then (UDP can drop a packet). */
     private val lastSendNs = HashMap<String, Long>()
     private var shownCmd: BulbCommand? = null
@@ -77,12 +90,28 @@ class SyncEngine(
     fun runLoop(stop: () -> Boolean) {
         try {
             state = SyncState.Syncing(0f, shownCmd ?: WARM_WHITE)
+            var lastFrame: Frame? = null
             while (!stop()) {
-                val t0 = clock()
-                tick(t0)
-                val elapsedMs = (clock() - t0) / 1_000_000
-                val periodMs = (1000f / settings.effectivePreset().rate).toLong()
-                if (periodMs > elapsedMs) sleep(periodMs - elapsedMs)
+                val preset = settings.effectivePreset()
+                val fast = preset.id == Presets.INSTANT.id
+                if (fast != fastMode) { fastMode = fast; sink.setFast(fast) }
+                tuningFile?.let { f -> if (clock() - tuningReadNs > ONE_SECOND_NS) { tuningReadNs = clock(); reloadTuning(f) } }
+                if (fast && InstantTuning.frameDriven) {
+                    // Instant: work on each frame the moment it arrives (up to INSTANT_MAX_RATE), not on a timer;
+                    // the timeout keeps re-sends and pings going on a still picture
+                    lastFrame = source.awaitNewer(lastFrame, INSTANT_IDLE_MS)
+                    val t0 = clock()
+                    tick(t0)
+                    val elapsedMs = (clock() - t0) / 1_000_000
+                    val minMs = 1000L / InstantTuning.maxRate
+                    if (minMs > elapsedMs) sleep(minMs - elapsedMs)
+                } else {
+                    val t0 = clock()
+                    tick(t0)
+                    val elapsedMs = (clock() - t0) / 1_000_000
+                    val periodMs = (1000f / preset.rate).toLong()
+                    if (periodMs > elapsedMs) sleep(periodMs - elapsedMs)
+                }
             }
         } finally {
             applyResting()
@@ -141,7 +170,9 @@ class SyncEngine(
             VideoSwapGate.swapped(captured, swapBuf.takeIf { it.size == captured.px.size } ?: IntArray(captured.px.size).also { swapBuf = it })
         } else captured
         lastTickNs = nowNs
-        val preset = settings.effectivePreset()
+        val preset = settings.effectivePreset().let {
+            if (it.id == Presets.INSTANT.id && InstantTuning.leadMs != it.leadMs) it.copy(leadMs = InstantTuning.leadMs) else it
+        }
         val bulbs = settings.enabledBulbs()
         val enabled = bulbs.map { it.ip }
         restDisabled(enabled)
@@ -183,13 +214,18 @@ class SyncEngine(
                 lastCmdByZone[zone] = cmd
             }
         }
+        var firstSend = true
         for (b in bulbs) {
             if (b.ip in muted) continue
             // the pipeline's dead-band only knows its own history; re-sync any bulb that shows something else, and
             // re-send a still colour every second: a lost packet after a cut would otherwise leave the old colour on
             val due = nowNs - (lastSendNs[b.ip] ?: nowNs) >= RESEND_EVERY_NS
             val toSend = fresh[b.zone] ?: lastCmdByZone[b.zone]?.takeIf { due || lastSentByIp[b.ip] != it }
-            if (toSend != null) sendTo(b.ip, toSend)
+            if (toSend != null) {
+                if (tr != null && firstSend) { tr.latency(captured.shownNs, captured.arrivedNs, nowNs, clock()); firstSend = false }
+                sendTo(b.ip, toSend)
+                if (tr != null && fresh[b.zone] != null) tr.sent(b.ip, clock())
+            }
         }
         pingIfDue(enabled, nowNs)
         shownCmd = lastCmdByZone[Zone.FULL] ?: zones.firstNotNullOfOrNull { lastCmdByZone[it] } ?: shownCmd
@@ -341,6 +377,8 @@ class SyncEngine(
     private companion object {
         const val ONE_SECOND_NS = 1_000_000_000L
         const val RESEND_EVERY_NS = ONE_SECOND_NS
+        /** With no new frame (a still picture), Instant still ticks this often for re-sends and pings. */
+        const val INSTANT_IDLE_MS = 100L
         const val NO_PICTURE_HOLD_NS = 5 * ONE_SECOND_NS
         const val PING_EVERY_NS = 3_000_000_000L
         const val FADE_NS = 500_000_000f

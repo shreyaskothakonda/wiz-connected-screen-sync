@@ -31,6 +31,14 @@ class Trace(private val log: (String) -> Unit, dir: File) {
             (cmd?.let { "${it.r},${it.g},${it.b},${it.dimming},${it.kelvin}" } ?: "none"))
     }
 
+    /** Per tick, every tick: when the frame was composed, reached the app, the tick started and the commands were ready. */
+    fun latency(shownNs: Long, arrivedNs: Long, tickNs: Long, doneNs: Long) = log("L $shownNs $arrivedNs $tickNs $doneNs")
+
+    fun note(text: String) = log("N $text")
+
+    /** A command handed to a bulb's sender. */
+    fun sent(ip: String, ns: Long) = log("S $ip $ns")
+
     fun close() = try { out.close() } catch (_: Exception) { }
 
     private companion object { const val FRAME_EVERY = 4 }

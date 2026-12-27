@@ -76,7 +76,7 @@ class VideoSwapGate(private val audioActive: () -> Boolean) {
                 val p = f.px[i]
                 into[i] = (p and 0x00FF00) or ((p shr 16) and 0xFF) or ((p and 0xFF) shl 16)
             }
-            return Frame(f.width, f.height, into)
+            return Frame(f.width, f.height, into, f.shownNs, f.arrivedNs)
         }
         private const val GW = 8; private const val GH = 4
         private const val SETTLE_NS = 1_500_000_000L // let the last video frame settle after the sound stops

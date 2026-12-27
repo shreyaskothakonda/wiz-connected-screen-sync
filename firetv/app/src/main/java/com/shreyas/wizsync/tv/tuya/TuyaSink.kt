@@ -7,6 +7,10 @@ import java.util.concurrent.ConcurrentHashMap
 /** Keeps one [TuyaDevice] per Tuya bulb and forwards commands to it. Never blocks the sync loop. */
 class TuyaSink {
     private val devices = ConcurrentHashMap<String, TuyaDevice>()
+    @Volatile private var fast = false
+
+    /** Instant: shorter gap between commands to each bulb (see [com.shreyas.wizsync.tv.sync.InstantTuning]); other presets keep the default. */
+    fun setFast(on: Boolean) { fast = on; devices.values.forEach { it.fast = on } }
 
     private fun device(b: Bulb): TuyaDevice? {
         if (b.needsKey) return null
@@ -18,7 +22,7 @@ class TuyaSink {
             return d
         }
         d?.close()
-        return TuyaDevice(b.mac, b.ip, key, b.tuyaVersion).also { devices[b.mac] = it }
+        return TuyaDevice(b.mac, b.ip, key, b.tuyaVersion).also { it.fast = fast; devices[b.mac] = it }
     }
 
     fun send(b: Bulb, cmd: BulbCommand) {

@@ -19,6 +19,26 @@ class WizClient(val port: Int = 38899) : Closeable {
     @Volatile private var closed = false
     private var pingId = 0
 
+    /** Debug builds' latency trace: "WS ip ns" per setPilot sent, "WR ip ns" per reply on the send socket. */
+    @Volatile var trace: ((String) -> Unit)? = null
+        set(value) {
+            field = value
+            if (value != null && readerStarted.compareAndSet(false, true)) {
+                Thread({
+                    val buf = ByteArray(1024)
+                    while (!closed) {
+                        try {
+                            val p = DatagramPacket(buf, buf.size)
+                            socket.receive(p)
+                            trace?.invoke("WR ${p.address.hostAddress} ${System.nanoTime()}")
+                        } catch (_: SocketTimeoutException) {
+                        } catch (_: IOException) { if (closed) return@Thread }
+                    }
+                }, "wiz-trace-rx").apply { isDaemon = true }.start()
+            }
+        }
+    private val readerStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun send(ip: String, cmd: BulbCommand) = transmit(ip, WizJson.setPilot(cmd))
 
     fun setState(ip: String, on: Boolean) = transmit(ip, WizJson.setState(on))
@@ -28,6 +48,7 @@ class WizClient(val port: Int = 38899) : Closeable {
         try {
             val data = json.toByteArray(Charsets.UTF_8)
             socket.send(DatagramPacket(data, data.size, InetAddress.getByName(ip), port))
+            trace?.invoke("WS $ip ${System.nanoTime()}")
         } catch (e: IOException) {
             // fire-and-forget: the next frame supersedes this one
         }
@@ -65,15 +86,22 @@ class WizClient(val port: Int = 38899) : Closeable {
     fun ping(ip: String, timeoutMs: Long = 500): Boolean {
         if (closed) return false
         return try {
-            drain()
-            val id = ++pingId
-            val data = WizJson.getPilot(id).toByteArray(Charsets.UTF_8)
-            val target = InetAddress.getByName(ip)
-            socket.send(DatagramPacket(data, data.size, target, port))
-            collect(socket, System.nanoTime() + timeoutMs * 1_000_000L) { from, reply ->
-                if (from == target.hostAddress && WizJson.parseId(reply) == id && WizJson.parseMac(reply) != null) return true
+            // with the debug trace on, its reader owns the main socket's replies, so ping on a socket of its own
+            val own = if (readerStarted.get()) DatagramSocket() else null
+            val s = own ?: socket
+            try {
+                if (own == null) drain()
+                val id = ++pingId
+                val data = WizJson.getPilot(id).toByteArray(Charsets.UTF_8)
+                val target = InetAddress.getByName(ip)
+                s.send(DatagramPacket(data, data.size, target, port))
+                collect(s, System.nanoTime() + timeoutMs * 1_000_000L) { from, reply ->
+                    if (from == target.hostAddress && WizJson.parseId(reply) == id && WizJson.parseMac(reply) != null) return true
+                }
+                false
+            } finally {
+                own?.close()
             }
-            false
         } catch (e: IOException) {
             false
         }
